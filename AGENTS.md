@@ -8,10 +8,6 @@ leaves every other agent blind to it. If a tool needs its own short pointer
 file to discover this one (Claude Code looks for `CLAUDE.md`), that pointer
 file must contain nothing but a link back here — no conventions live in it.
 
-Build brief (source of truth for scope, architecture and behaviour rules):
-`.docs/ai_support_agent_build_brief.md` (local, not committed — recreate from
-`personal-docs/.docs/ai_support_agent_build_brief.md` if it's missing).
-
 ## Testing: test-first is the default workflow
 
 For every bug fix or feature, work in this order:
@@ -105,84 +101,8 @@ step — this workflow only proves the image and the frontend are green.
   `requirements-dev.txt`. Both installed in the Docker image so the container
   gate matches local.
 
-## Git remote and pushing
+## Git branches
 
-Remote: `origin` = `https://github.com/hassan91199/deskpilot.git`. This
-machine's `gh` CLI is logged into a different account by default, so pushes
-here must go through the `hassan-personal` identity wrapper, not a bare
-`git push`:
-
-```sh
-as-hassan-personal git push
-as-hassan-personal git push -u origin <branch>   # first push of a new branch
-```
-
-The repo's local git config already scopes a credential helper to
-`https://github.com/hassan91199` for this. Full mechanism (why the wrapper
-is needed, how to verify it, troubleshooting) is documented in
-`personal-docs/.docs/git_multi_account_auth_setup.txt` — read that before
-changing anything here, don't just copy this snippet elsewhere.
-
-## ClickUp task workflow
-
-This is a portfolio-demo project. Any ClickUp task tracking it must link to
-`strategies/demo_deployment_strategy.md` (in `personal-docs`) — the policy on
-whether and how a finished demo gets shown publicly, and who is responsible
-for any actual deploy or teardown.
-
-The original tracking task lives at https://app.clickup.com/t/z8tj1ha4ce.
-
-Tasks live in **proj-deskpilot** (`list_id: 1100390000073864`), in the
-"Projects" folder (`folder_id: 90186953295`, space "Hassan's Space"
-`90184111502`) alongside proj-clipforge `1100390000016137`, proj-swiftreels
-`901807349061`, proj-cloakmotion `1100390000013942`, proj-nepo
-`1100390000052427`, proj-markit `1100390000052782`. This list initially
-existed under the same name with an unrelated "NewsPoet" description (a
-naming collision from elsewhere) — confirmed with the user on 2026-09-28 and
-repurposed for DeskPilot; its history before that date is not this
-project's.
-
-The full DP-1..DP-13 task breakdown (mirroring the build brief's build
-order + "after it ships" steps) was created in this list on 2026-09-28.
-
-### Naming and numbering
-
-- Every task is titled `DP-<N> <short title>`, where `<N>` is one more than
-  the highest existing DP number in the workspace.
-- To find the current highest `<N>`: `clickup_search` with
-  `keywords: "DP-"`, `filters.asset_types: ["task"]`. Results are **not**
-  sorted numerically and are paginated — follow every `next_cursor` until it
-  comes back `null`, then take the max `N` parsed from all titles seen.
-
-### Status
-
-- Leave `status` unset on creation (list default applies) unless the user
-  says where the task should start.
-- Verify the list's actual status names with `clickup_get_list` once the
-  list exists, rather than assuming they match another project's.
-
-### Description and priority
-
-- Write `markdown_description` with a `## Problem`/`## Scope` structure
-  when there's enough context — cite concrete evidence (error messages,
-  file paths) for the problem, and list concrete files/dirs in scope.
-- If the task is unclear enough to need target decisions the user hasn't
-  given yet, add an `## Open questions` section rather than guessing —
-  create the task anyway so it's tracked, but don't invent specifics.
-- Default `priority` to `normal` unless told otherwise.
-
-### Git branches
-
-- Never commit directly to `main`. All work happens on a branch; `main`
-  only ever changes by merging a branch into it (`git merge --no-ff`, then
-  push `main`). Never force-push.
-- If the work is tracked by a ClickUp ticket, the branch is named `dp-<N>`
-  matching that ticket's **actual** number — never invent the "next
-  sequential number" as a branch name when no ticket backs it.
-- If told **not** to file a ClickUp task for a piece of work (e.g. a quick
-  bug fix):
-  - If a branch for the current task/conversation is already checked out
-    and in progress, do the work there.
-  - Otherwise, create a new branch, but name it for what the work actually
-    is (not an invented `dp-<N>`), e.g. `fix-retrieval-threshold`.
-  - Either way, still merge into `main` the normal way when done.
+- Work happens on a branch; `main` only changes by merging a branch into it
+  (`git merge --no-ff`). Never force-push.
+- Name a branch for what the work is, e.g. `fix-caption-timing-offset`.
