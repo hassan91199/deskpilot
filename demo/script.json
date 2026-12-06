@@ -23,6 +23,16 @@
       ]
     },
     {
+      "id": "follow-up",
+      "query": "Does that revoke the old one straight away?",
+      "phrases": [
+        "Then a follow-up:",
+        "\"Does that revoke the old one straight away?\"",
+        "It knows which key",
+        "the question is about."
+      ]
+    },
+    {
       "id": "account-lookup",
       "query": "What plan am I on?",
       "phrases": [

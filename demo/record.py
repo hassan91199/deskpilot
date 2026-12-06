@@ -28,6 +28,13 @@ TAIL_S = 1.0  # hold after narration + action both finish
 
 CURSOR_INIT_SCRIPT = """
 (() => {
+  // Hide the Next.js dev-mode badge so it is not in the recording.
+  const hide = () => {
+    const style = document.createElement('style');
+    style.textContent = 'nextjs-portal { display: none !important; }';
+    document.head.appendChild(style);
+  };
+  document.addEventListener('DOMContentLoaded', hide);
   const dot = document.createElement('div');
   dot.style.position = 'fixed';
   dot.style.width = '14px';
