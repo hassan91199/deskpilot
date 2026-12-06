@@ -19,11 +19,11 @@ export function AccountSwitcher({
 }) {
   return (
     <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
-      Viewing as
+      Account
       <select
         value={accountId}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded border border-zinc-300 bg-white px-2 py-1 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+        className="max-w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
       >
         {DEMO_ACCOUNTS.map((account) => (
           <option key={account.id} value={account.id}>

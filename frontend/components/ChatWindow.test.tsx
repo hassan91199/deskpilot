@@ -62,6 +62,60 @@ describe("ChatWindow", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("offers suggested questions that send when clicked", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    render(<ChatWindow messages={[]} pending={false} onSend={onSend} />);
+
+    await user.click(screen.getByRole("button", { name: "What plan am I on?" }));
+
+    expect(onSend).toHaveBeenCalledWith("What plan am I on?");
+  });
+
+  it("shows a source chip that reveals the doc text when clicked", async () => {
+    const user = userEvent.setup();
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: "From Settings.",
+        sources: [{ doc_id: "rotate", doc_title: "Rotating an API Key", text: "Open Settings." }],
+      },
+    ];
+    render(<ChatWindow messages={messages} pending={false} onSend={() => {}} />);
+    expect(screen.queryByText("Open Settings.")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Rotating an API Key" }));
+
+    expect(screen.getByText("Open Settings.")).toBeInTheDocument();
+  });
+
+  it("scrolls an opened source into view", async () => {
+    const user = userEvent.setup();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: "From Settings.",
+        sources: [{ doc_id: "rotate", doc_title: "Rotating an API Key", text: "Open Settings." }],
+      },
+    ];
+    render(<ChatWindow messages={messages} pending={false} onSend={() => {}} />);
+
+    await user.click(screen.getByRole("button", { name: "Rotating an API Key" }));
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("scrolls to the newest message", () => {
+    const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+    const messages: Message[] = [{ role: "user", content: "hi" }];
+    render(<ChatWindow messages={messages} pending={false} onSend={() => {}} />);
+
+    expect(screen.getByTestId("message-list").scrollTop).toBe(900);
+    height.mockRestore();
+  });
+
   it("does not send while a turn is pending", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();

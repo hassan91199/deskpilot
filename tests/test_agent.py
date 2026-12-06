@@ -240,6 +240,86 @@ class RoundCapTests(unittest.TestCase):
         self.assertIn("wasn't able to finish", result.reply)
 
 
+class HistoryTests(unittest.TestCase):
+    def test_earlier_turns_are_sent_between_system_prompt_and_new_query(self):
+        chat_fn = ScriptedChatFn([AssistantMessage(content="Yes.", tool_calls=[])])
+        history = [
+            {"role": "user", "content": "How do I rotate an API key?"},
+            {"role": "assistant", "content": "From Settings."},
+        ]
+
+        run_turn("Does that revoke the old one?", chat_fn, _deps(), history=history)
+
+        messages = chat_fn.calls[0][0]
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertEqual(messages[1:3], history)
+        self.assertEqual(messages[3], {"role": "user", "content": "Does that revoke the old one?"})
+
+
+def _store_with_two_matches():
+    store = InMemoryVectorStore()
+    store.upsert(
+        [
+            Chunk(id="rotate", doc_id="rotate", doc_title="Rotating an API Key", text="Rotate."),
+            Chunk(id="limits", doc_id="limits", doc_title="API Rate Limits", text="Limits."),
+        ],
+        [[1.0, 0.0], [1.0, 0.0]],
+    )
+    return store
+
+
+def _search_then_reply(reply):
+    return ScriptedChatFn(
+        [
+            AssistantMessage(
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="search_docs", arguments={"query": "key"})],
+            ),
+            AssistantMessage(content=reply, tool_calls=[]),
+        ]
+    )
+
+
+class SourceTests(unittest.TestCase):
+    def test_only_docs_named_in_the_reply_are_sources(self):
+        chat_fn = _search_then_reply("See rotating an API key for the steps.")
+
+        result = run_turn("rotate?", chat_fn, _deps(vector_store=_store_with_two_matches()))
+
+        self.assertEqual(
+            result.sources,
+            [{"doc_id": "rotate", "doc_title": "Rotating an API Key", "text": "Rotate."}],
+        )
+        self.assertEqual(result.cited_doc_ids, ["rotate"])
+        self.assertTrue(result.reply.endswith("Sources: Rotating an API Key"))
+        self.assertEqual(result.answer, "See rotating an API key for the steps.")
+
+    def test_used_line_picks_the_sources_and_is_removed_from_the_answer(self):
+        chat_fn = _search_then_reply("Open Settings.\n\nUsed: Rotating an API Key")
+
+        result = run_turn("rotate?", chat_fn, _deps(vector_store=_store_with_two_matches()))
+
+        self.assertEqual(result.answer, "Open Settings.")
+        self.assertEqual(result.cited_doc_ids, ["rotate"])
+        self.assertEqual(result.reply, "Open Settings.\n\nSources: Rotating an API Key")
+
+    def test_used_line_wins_over_a_title_mentioned_in_passing(self):
+        chat_fn = _search_then_reply(
+            "API rate limits do not matter here.\nUsed: Rotating an API Key; Unknown Doc"
+        )
+
+        result = run_turn("rotate?", chat_fn, _deps(vector_store=_store_with_two_matches()))
+
+        self.assertEqual(result.cited_doc_ids, ["rotate"])
+
+    def test_all_retrieved_docs_are_sources_when_the_reply_names_none(self):
+        chat_fn = _search_then_reply("Open Settings.")
+
+        result = run_turn("rotate?", chat_fn, _deps(vector_store=_store_with_two_matches()))
+
+        self.assertEqual(result.cited_doc_ids, ["rotate", "limits"])
+
+
 class RunTurnEventsTests(unittest.TestCase):
     def test_yields_tool_call_then_tool_result_then_final(self):
         chat_fn = ScriptedChatFn(

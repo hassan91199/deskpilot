@@ -97,9 +97,25 @@ describe("streamChat", () => {
       expect.stringContaining("/chat"),
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ query: "what plan am I on?", account_id: "acct-2" }),
+        body: JSON.stringify({
+          query: "what plan am I on?",
+          account_id: "acct-2",
+          history: [],
+        }),
       }),
     );
+  });
+
+  it("sends earlier turns as history", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, body: streamFromChunks([]) } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    const history = [{ role: "user" as const, content: "How do I rotate a key?" }];
+
+    await streamChat("and revoke?", "acct-1", () => {}, { history });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).history).toEqual(history);
   });
 
   it("throws when the response is not ok", async () => {

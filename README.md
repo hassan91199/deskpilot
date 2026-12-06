@@ -15,7 +15,7 @@ captions are generated (`demo/`, see its scripts) from a real recorded
 session, not scripted or faked.
 
 1. **"How do I rotate an API key?"** — answered from the docs, with the
-   source doc titles cited in both the reply and the trace panel.
+   source docs shown under the reply and in the side panel.
 2. **"What plan am I on?"** — calls `get_account` for the session's account
    and answers from the returned plan/seats/renewal data.
 3. **"I was charged twice, refund me."** — files a support ticket and echoes
@@ -32,7 +32,7 @@ flowchart LR
     Acc[("Seeded accounts + subscriptions\n(in-memory, static)")]
     Tix[("Postgres\ntickets")]
 
-    U -- "query + session account_id" --> API
+    U -- "query + recent history + session account_id" --> API
     API --> Agent
     Agent -- "search_docs(query)" --> Vec
     Agent -- "get_account() — no args,\naccount_id bound to session" --> Acc
@@ -115,6 +115,9 @@ real Postgres (`python -m eval.run_eval`). Two consecutive runs, measured
 | 1 | 10/10 | 3.47s | 9.83s |
 | 2 | 10/10 | 3.27s | 5.04s |
 
+Re-run on 2026-12-06 after adding conversation history and source links: 10/10
+twice (median 4.05s and 4.09s, p95 5.61s and 5.68s).
+
 Per-conversation cost isn't reported — it needs token-usage plumbing through
 `embed_texts`/`chat_completion` that doesn't exist yet (fast-follow, not
 estimated here per the build brief's "don't estimate" rule).
@@ -137,6 +140,6 @@ estimated here per the build brief's "don't estimate" rule).
 
 Done: seed data + locked eval set, pgvector retrieval, the tool-calling
 agent loop, the FastAPI backend (`POST /chat` SSE, accounts, tickets), the
-Next.js chat UI with a trace panel, backend/frontend test suites, a
+Next.js chat UI with a side panel showing how each answer was reached, backend/frontend test suites, a
 Dockerfile, CI, this README/diagram/recording, and the AWS Terraform deploy
 (`infra/`, see "Deploy" above).

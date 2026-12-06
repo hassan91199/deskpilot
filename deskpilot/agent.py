@@ -15,6 +15,7 @@ implementation, not two copies to keep in sync.
 """
 
 import json
+import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
@@ -53,7 +54,12 @@ the docs or the account tool, use create_ticket and tell the user you've filed i
 Never promise the outcome yourself (never say a refund or cancellation will happen).
 - For anything unrelated to Acme Cloud, politely decline. Do not create a ticket and \
 do not call any tool.
-- When you answer using retrieved docs, mention the source doc titles in your reply.
+- When you answer using retrieved docs, end your reply with one last line in exactly \
+this form: "Used: <title>; <title>", with the exact titles of only the docs you actually \
+used. The app turns that line into source links, so do not name the docs anywhere else.
+- Earlier turns of the conversation are context only. Use them to understand a \
+follow-up question, but call search_docs or get_account again for every new question \
+that needs docs or account data.
 - Reply in plain text only — no Markdown (no **bold**, no #headings, no bullet
   characters). The chat UI renders your reply as plain text, so Markdown syntax
   would show up as literal asterisks and hashes. Use numbered steps as plain
@@ -146,6 +152,8 @@ class AgentResult:
     tool_calls: list[str]
     cited_doc_ids: list[str]
     ticket_id: str | None
+    sources: list[dict]  # {doc_id, doc_title, text} for the docs the reply used
+    answer: str  # `reply` without the trailing "Sources:" line
 
 
 @dataclass(frozen=True)
@@ -156,17 +164,24 @@ class TraceEvent:
 
 def _dispatch(name: str, arguments: dict, deps: AgentDeps) -> tuple[dict, str | None, dict]:
     """Runs one tool call. Returns (result to send back to the model, a ticket
-    id if one was just created, {doc_id: doc_title} for any docs cited)."""
+    id if one was just created, {doc_id: source} for any docs retrieved)."""
     if name == "search_docs":
         result = search_docs(arguments.get("query", ""), deps.vector_store, deps.embed_fn)
         if not result.confident:
             return {"confident": False, "message": "No confident match found."}, None, {}
-        cited = {sc.chunk.doc_id: sc.chunk.doc_title for sc in result.chunks}
+        retrieved = {
+            sc.chunk.doc_id: {
+                "doc_id": sc.chunk.doc_id,
+                "doc_title": sc.chunk.doc_title,
+                "text": sc.chunk.text,
+            }
+            for sc in result.chunks
+        }
         chunks = [
             {"doc_id": sc.chunk.doc_id, "doc_title": sc.chunk.doc_title, "text": sc.chunk.text}
             for sc in result.chunks
         ]
-        return {"confident": True, "chunks": chunks}, None, cited
+        return {"confident": True, "chunks": chunks}, None, retrieved
 
     if name == "get_account":
         # Deliberately ignores `arguments` entirely — the schema takes no
@@ -197,10 +212,38 @@ def _dispatch(name: str, arguments: dict, deps: AgentDeps) -> tuple[dict, str | 
     raise ValueError(f"Unknown tool: {name}")
 
 
-def _with_sources(reply: str, titles: Sequence[str]) -> str:
-    if not titles:
-        return reply
-    return f"{reply}\n\nSources: {', '.join(titles)}"
+_USED_LINE = re.compile(r"(?:^|\n)[ \t]*Used:([^\n]*)\s*$")
+
+
+def _split_used_line(text: str) -> tuple[str, str | None]:
+    """Separates the model's trailing "Used: ..." line from the answer."""
+    match = _USED_LINE.search(text)
+    if match is None:
+        return text, None
+    return text[: match.start()].rstrip(), match.group(1)
+
+
+def _used_sources(named_in: str, retrieved: Sequence[dict]) -> list[dict]:
+    """Retrieval returns several docs and the model rarely needs all of them, so
+    keep the ones it names. If it names none, keep them all rather than cite
+    nothing (every reply that used docs cites its sources)."""
+    lowered = named_in.lower()
+    named = [s for s in retrieved if s["doc_title"].lower() in lowered]
+    return named or list(retrieved)
+
+
+def _final(
+    text: str, tool_calls: list[str], retrieved: dict[str, dict], ticket_id: str | None
+) -> TraceEvent:
+    answer, used = _split_used_line(text)
+    sources = _used_sources(answer if used is None else used, list(retrieved.values()))
+    reply = answer
+    if sources:
+        reply = f"{answer}\n\nSources: {', '.join(s['doc_title'] for s in sources)}"
+    cited_doc_ids = [s["doc_id"] for s in sources]
+    return TraceEvent(
+        "final", AgentResult(reply, tool_calls, cited_doc_ids, ticket_id, sources, answer)
+    )
 
 
 def run_turn_events(
@@ -208,23 +251,22 @@ def run_turn_events(
     chat_fn: ChatFn,
     deps: AgentDeps,
     max_rounds: int = DEFAULT_MAX_ROUNDS,
+    history: Sequence[dict] = (),
 ) -> Iterator[TraceEvent]:
     messages: list[dict] = [
         {"role": "system", "content": SYSTEM_PROMPT},
+        *history,
         {"role": "user", "content": query},
     ]
     tool_calls_made: list[str] = []
-    cited: dict[str, str] = {}
+    retrieved: dict[str, dict] = {}
     ticket_id: str | None = None
 
     for _ in range(max_rounds):
         assistant_message = chat_fn(messages, TOOL_SCHEMAS)
 
         if not assistant_message.tool_calls:
-            reply = _with_sources(assistant_message.content or "", list(cited.values()))
-            yield TraceEvent(
-                "final", AgentResult(reply, tool_calls_made, list(cited.keys()), ticket_id)
-            )
+            yield _final(assistant_message.content or "", tool_calls_made, retrieved, ticket_id)
             return
 
         messages.append(
@@ -244,19 +286,20 @@ def run_turn_events(
         for tc in assistant_message.tool_calls:
             tool_calls_made.append(tc.name)
             yield TraceEvent("tool_call", {"name": tc.name, "arguments": tc.arguments})
-            result, new_ticket_id, new_cited = _dispatch(tc.name, tc.arguments, deps)
+            result, new_ticket_id, new_retrieved = _dispatch(tc.name, tc.arguments, deps)
             if new_ticket_id:
                 ticket_id = new_ticket_id
-            cited.update(new_cited)
+            retrieved.update(new_retrieved)
             yield TraceEvent("tool_result", {"name": tc.name, "result": result})
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
 
-    reply = _with_sources(
+    yield _final(
         "I wasn't able to finish this within the allowed steps, so I've noted it "
         "for a human to follow up.",
-        list(cited.values()),
+        tool_calls_made,
+        retrieved,
+        ticket_id,
     )
-    yield TraceEvent("final", AgentResult(reply, tool_calls_made, list(cited.keys()), ticket_id))
 
 
 def run_turn(
@@ -264,8 +307,9 @@ def run_turn(
     chat_fn: ChatFn,
     deps: AgentDeps,
     max_rounds: int = DEFAULT_MAX_ROUNDS,
+    history: Sequence[dict] = (),
 ) -> AgentResult:
-    for event in run_turn_events(query, chat_fn, deps, max_rounds):
+    for event in run_turn_events(query, chat_fn, deps, max_rounds, history):
         if event.kind == "final":
             return event.data
     raise AssertionError(  # pragma: no cover - run_turn_events always yields a final event

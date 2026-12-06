@@ -54,7 +54,7 @@ CURSOR_INIT_SCRIPT = """
 
 
 def bubble_count(page) -> int:
-    return page.evaluate("document.querySelectorAll('.rounded-lg').length")
+    return page.evaluate("document.querySelectorAll('[data-bubble]').length")
 
 
 def move_to(page, locator) -> None:
@@ -82,7 +82,7 @@ def run_query_scene(page, scene_start: float, narration_duration: float, query: 
 
     page.wait_for_function(
         "(args) => document.querySelectorAll(args.sel).length >= args.target",
-        arg={"sel": ".rounded-lg", "target": prev_count + 2},
+        arg={"sel": "[data-bubble]", "target": prev_count + 2},
         timeout=60_000,
     )
 
