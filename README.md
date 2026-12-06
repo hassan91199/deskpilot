@@ -8,17 +8,19 @@ alongside the reply.
 
 ## Demo
 
-[`docs/demo/demo.mp4`](docs/demo/demo.mp4) — a ~42s narrated, captioned
-walkthrough of three of the ten locked eval queries, run against the real
+[`docs/demo/demo.mp4`](docs/demo/demo.mp4) — a ~49s narrated, captioned
+walkthrough of three of the ten locked eval queries and one follow-up question, run against the real
 FastAPI backend, real Postgres/pgvector, and real OpenAI. Narration and
 captions are generated (`demo/`, see its scripts) from a real recorded
 session, not scripted or faked.
 
 1. **"How do I rotate an API key?"** — answered from the docs, with the
    source docs shown under the reply and in the side panel.
-2. **"What plan am I on?"** — calls `get_account` for the session's account
+2. **"Does that revoke the old one straight away?"**: a follow-up, understood
+   from the earlier turn.
+3. **"What plan am I on?"** — calls `get_account` for the session's account
    and answers from the returned plan/seats/renewal data.
-3. **"I was charged twice, refund me."** — files a support ticket and echoes
+4. **"I was charged twice, refund me."** — files a support ticket and echoes
    the ticket id back; the agent never promises the refund itself.
 
 ## Architecture

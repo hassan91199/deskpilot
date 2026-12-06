@@ -236,6 +236,9 @@ def _final(
     text: str, tool_calls: list[str], retrieved: dict[str, dict], ticket_id: str | None
 ) -> TraceEvent:
     answer, used = _split_used_line(text)
+    # The model does not always repeat the id, and the user needs it.
+    if ticket_id and ticket_id not in answer:
+        answer = f"{answer}\n\nTicket id: {ticket_id}"
     sources = _used_sources(answer if used is None else used, list(retrieved.values()))
     reply = answer
     if sources:
