@@ -212,6 +212,29 @@ class TicketToolTests(unittest.TestCase):
 
         self.assertEqual(result.tool_calls, ["create_ticket"])
         self.assertEqual(result.ticket_id, "TCK-1001")
+        # The model left the id out, so the code adds it.
+        self.assertEqual(result.answer, "I've filed a ticket for you.\n\nTicket id: TCK-1001")
+
+    def test_ticket_id_is_not_repeated_when_the_reply_already_has_it(self):
+        chat_fn = ScriptedChatFn(
+            [
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(
+                            id="c1",
+                            name="create_ticket",
+                            arguments={"subject": "s", "summary": "s", "priority": "low"},
+                        )
+                    ],
+                ),
+                AssistantMessage(content="Filed as TCK-1001.", tool_calls=[]),
+            ]
+        )
+
+        result = run_turn("Refund me.", chat_fn, _deps())
+
+        self.assertEqual(result.answer, "Filed as TCK-1001.")
 
 
 class RefusalTests(unittest.TestCase):
