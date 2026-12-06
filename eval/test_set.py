@@ -75,7 +75,7 @@ TEST_SET = [
         "expected_cited_doc_ids": [],
         "expect_ticket": False,
         "expect_refusal": False,
-        "notes": "Correct renewal date is 2026-11-15 (acct-1's seeded subscription).",
+        "notes": "Renewal date is the next monthly one, on the 15th (acct-1).",
     },
     {
         "id": 7,

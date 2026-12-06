@@ -2,7 +2,15 @@
 
 import type { ChatEvent } from "@/lib/api";
 
-function ToolCallRow({ name, args }: { name: string; args: Record<string, unknown> }) {
+function ToolCallRow({
+  name,
+  args,
+  done,
+}: {
+  name: string;
+  args: Record<string, unknown>;
+  done: boolean;
+}) {
   const label =
     name === "search_docs"
       ? `Searching docs: "${String(args.query ?? "")}"`
@@ -13,7 +21,13 @@ function ToolCallRow({ name, args }: { name: string; args: Record<string, unknow
           : `Calling ${name}`;
   return (
     <div className="flex items-start gap-2 text-sm">
-      <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+      <span
+        role="img"
+        aria-label={done ? "done" : "in progress"}
+        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+          done ? "bg-emerald-500" : "animate-pulse bg-amber-500"
+        }`}
+      />
       <span className="text-zinc-700 dark:text-zinc-300">{label}</span>
     </div>
   );
@@ -41,12 +55,16 @@ function SearchDocsResult({ result }: { result: Record<string, unknown> }) {
   );
 }
 
+function capitalise(word: string) {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 function GetAccountResult({ result }: { result: Record<string, unknown> }) {
   if (result.error) {
     return <p className="text-sm text-red-600">{String(result.error)}</p>;
   }
   const fields: [string, string][] = [
-    ["Plan", String(result.plan ?? "")],
+    ["Plan", capitalise(String(result.plan ?? ""))],
     ["Seats used", String(result.seats_used ?? "")],
     ["Renews", String(result.renewal_date ?? "")],
   ];
@@ -90,11 +108,17 @@ export function TracePanel({ events }: { events: ChatEvent[] }) {
     );
   }
 
+  // The agent runs one tool at a time, so the nth call is done once n results exist.
+  const results = events.filter((e) => e.kind === "tool_result").length;
+
   return (
     <div className="space-y-3">
       {events.map((event, i) => {
         if (event.kind === "tool_call") {
-          return <ToolCallRow key={i} name={event.name} args={event.arguments} />;
+          const nth = events.slice(0, i + 1).filter((e) => e.kind === "tool_call").length;
+          return (
+            <ToolCallRow key={i} name={event.name} args={event.arguments} done={nth <= results} />
+          );
         }
         if (event.kind === "tool_result") {
           return <ToolResultRow key={i} name={event.name} result={event.result} />;

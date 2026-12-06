@@ -41,6 +41,27 @@ describe("TracePanel", () => {
     expect(screen.getByText(/filing a ticket: "double charge"/i)).toBeInTheDocument();
   });
 
+  it("marks a step done only once its result has arrived", () => {
+    const events: ChatEvent[] = [
+      { kind: "tool_call", name: "get_account", arguments: {} },
+      { kind: "tool_result", name: "get_account", result: { plan: "pro" } },
+      { kind: "tool_call", name: "search_docs", arguments: { query: "seats" } },
+    ];
+    render(<TracePanel events={events} />);
+
+    expect(screen.getByLabelText("done")).toBeInTheDocument();
+    expect(screen.getByLabelText("in progress")).toBeInTheDocument();
+  });
+
+  it("capitalises the plan name", () => {
+    const events: ChatEvent[] = [
+      { kind: "tool_result", name: "get_account", result: { plan: "pro" } },
+    ];
+    render(<TracePanel events={events} />);
+
+    expect(screen.getByText("Pro")).toBeInTheDocument();
+  });
+
   it("renders cited doc chunks for a confident search_docs result", () => {
     const events: ChatEvent[] = [
       {

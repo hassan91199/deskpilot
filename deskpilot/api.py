@@ -21,6 +21,7 @@ import os
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -103,9 +104,21 @@ def get_embed_fn() -> EmbedFn:  # pragma: no cover - always overridden in tests
     return embed_texts
 
 
+# Enough for a follow-up question without the prompt growing with the chat.
+MAX_HISTORY_MESSAGES = 10
+
+
+class HistoryMessage(BaseModel):
+    # No "system" or "tool": history comes from the browser, so it must not be
+    # able to pose as instructions or as a tool result.
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class ChatRequest(BaseModel):
     query: str
     account_id: str = SESSION_ACCOUNT_ID
+    history: list[HistoryMessage] = []
 
 
 class TicketRequest(BaseModel):
@@ -119,17 +132,20 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
-def _stream_chat(query: str, chat_fn: ChatFn, deps: AgentDeps) -> Iterator[str]:
-    for event in run_turn_events(query, chat_fn, deps):
+def _stream_chat(
+    query: str, chat_fn: ChatFn, deps: AgentDeps, history: list[dict]
+) -> Iterator[str]:
+    for event in run_turn_events(query, chat_fn, deps, history=history):
         if event.kind == "final":
             result: AgentResult = event.data
             yield _sse(
                 "final",
                 {
-                    "reply": result.reply,
+                    "reply": result.answer,
                     "tool_calls": result.tool_calls,
                     "cited_doc_ids": result.cited_doc_ids,
                     "ticket_id": result.ticket_id,
+                    "sources": result.sources,
                 },
             )
         else:
@@ -161,8 +177,9 @@ def chat(
         ticket_store=stores.ticket_store,
         session_account_id=chat_request.account_id,
     )
+    history = [m.model_dump() for m in chat_request.history[-MAX_HISTORY_MESSAGES:]]
     return StreamingResponse(
-        _stream_chat(chat_request.query, chat_fn, deps), media_type="text/event-stream"
+        _stream_chat(chat_request.query, chat_fn, deps, history), media_type="text/event-stream"
     )
 
 

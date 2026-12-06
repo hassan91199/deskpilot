@@ -24,6 +24,18 @@ export type FinalEvent = {
   tool_calls: string[];
   cited_doc_ids: string[];
   ticket_id: string | null;
+  sources: Source[];
+};
+
+export type Source = {
+  doc_id: string;
+  doc_title: string;
+  text: string;
+};
+
+export type HistoryMessage = {
+  role: "user" | "assistant";
+  content: string;
 };
 
 export type ChatEvent = ToolCallEvent | ToolResultEvent | FinalEvent;
@@ -54,12 +66,12 @@ export async function streamChat(
   query: string,
   accountId: string,
   onEvent: (event: ChatEvent) => void,
-  signal?: AbortSignal,
+  { history = [], signal }: { history?: HistoryMessage[]; signal?: AbortSignal } = {},
 ): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, account_id: accountId }),
+    body: JSON.stringify({ query, account_id: accountId, history }),
     signal,
   });
   if (!response.ok || !response.body) {
