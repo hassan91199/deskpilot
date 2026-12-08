@@ -53,7 +53,7 @@ Rules that keep the default suite hermetic:
 ## Commands
 
 ```sh
-.venv/bin/python scripts/test.sh   # lint + format + full suite under coverage
+bash scripts/test.sh   # lint + format + full suite under coverage
 docker build -t deskpilot .        # build the backend image
 docker run --rm deskpilot          # same gate inside the container (CMD defaults to "test")
 docker run --rm -p 8080:8080 --env-file .env deskpilot api   # run the API in the container

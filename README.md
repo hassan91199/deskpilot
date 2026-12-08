@@ -94,7 +94,7 @@ ever running `demo-up`.
 ## Tests and CI
 
 ```bash
-.venv/bin/python scripts/test.sh   # backend: lint + format + full suite under coverage
+bash scripts/test.sh   # backend: lint + format + full suite under coverage
 cd frontend && npm test            # frontend: Vitest + React Testing Library
 ```
 
