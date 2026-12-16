@@ -5,7 +5,9 @@ from fastapi.testclient import TestClient
 
 from deskpilot.accounts_store import InMemoryAccountStore
 from deskpilot.agent import AssistantMessage, ToolCall
-from deskpilot.api import Stores, app, get_chat_fn, get_embed_fn, get_stores
+from deskpilot.api import Stores, app, get_auth_service, get_chat_fn, get_embed_fn, get_stores
+from deskpilot.auth import ADMIN, CUSTOMER, AuthService, hash_password
+from deskpilot.auth_store import InMemoryAuthStore
 from deskpilot.conversations_store import InMemoryConversationStore
 from deskpilot.retrieval import Chunk, InMemoryVectorStore
 from deskpilot.tickets_store import InMemoryTicketStore
@@ -14,6 +16,8 @@ ACCOUNTS = [{"id": "acct-1", "name": "Aeon Robotics", "email": "ops@aeon.example
 SUBSCRIPTIONS = [
     {"account_id": "acct-1", "plan": "pro", "seats_used": 8, "seat_limit": 10},
 ]
+PASSWORD = "correct horse battery staple"
+PASSWORD_HASH = hash_password(PASSWORD)  # once: hashing is slow on purpose
 
 
 class ScriptedChatFn:
@@ -51,6 +55,12 @@ class ApiTestCase(unittest.TestCase):
         self.account_store = InMemoryAccountStore(ACCOUNTS, SUBSCRIPTIONS)
         self.ticket_store = InMemoryTicketStore()
         self.conversation_store = InMemoryConversationStore()
+        self.auth_store = InMemoryAuthStore()
+        self.auth_store.create_user("ops@aeon.example", PASSWORD_HASH, CUSTOMER, "acct-1")
+        self.auth_store.create_user("billing@blue.example", PASSWORD_HASH, CUSTOMER, "acct-2")
+        self.auth_store.create_user("admin@acme.example", PASSWORD_HASH, ADMIN, None)
+        self.auth = AuthService(self.auth_store)
+        app.dependency_overrides[get_auth_service] = lambda: self.auth
 
         app.dependency_overrides[get_stores] = lambda: Stores(
             vector_store=self.vector_store,
@@ -60,6 +70,15 @@ class ApiTestCase(unittest.TestCase):
         )
         app.dependency_overrides[get_embed_fn] = lambda: lambda texts: [[1.0, 0.0] for _ in texts]
         self.client = TestClient(app)
+        self.login(
+            self.client, "ops@aeon.example"
+        )  # most tests are a signed-in Aeon Robotics customer
+
+    def login(self, client, email, kind=CUSTOMER):
+        path = "/auth/login" if kind == CUSTOMER else "/auth/admin/login"
+        response = client.post(path, json={"email": email, "password": PASSWORD})
+        assert response.status_code == 200, response.text
+        return response
 
     def tearDown(self):
         app.dependency_overrides.clear()
@@ -82,9 +101,7 @@ class ChatEndpointTests(ApiTestCase):
             ]
         )
 
-        response = self.client.post(
-            "/chat", json={"query": "How do I rotate an API key?", "account_id": "acct-1"}
-        )
+        response = self.client.post("/chat", json={"query": "How do I rotate an API key?"})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "text/event-stream; charset=utf-8")
@@ -130,35 +147,34 @@ class ChatEndpointTests(ApiTestCase):
 
         self.assertEqual([m["content"] for m in seen[1:-1]], [str(i) for i in range(20, 30)])
 
-    def test_defaults_account_id_when_omitted(self):
-        self._use_chat_fn([AssistantMessage(content="Declined.", tool_calls=[])])
+    def test_the_account_comes_from_the_login_not_the_request(self):
+        seen = []
 
-        response = self.client.post("/chat", json={"query": "Who won the football match?"})
+        def chat_fn(messages, tool_schemas):
+            seen.append(messages)
+            if len(seen) == 1:
+                return AssistantMessage(
+                    content=None,
+                    tool_calls=[ToolCall(id="c1", name="get_account", arguments={})],
+                )
+            return AssistantMessage(content="ok", tool_calls=[])
 
-        events = _parse_sse(response.text)
-        self.assertEqual(events[0][0], "final")
-        self.assertIn("Declined.", events[0][1])
+        app.dependency_overrides[get_chat_fn] = lambda: chat_fn
 
+        response = self.client.post("/chat", json={"query": "plan?", "account_id": "acct-2"})
 
-class AccountsEndpointTests(ApiTestCase):
-    def test_returns_known_account(self):
-        response = self.client.get("/accounts/acct-1")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["name"], "Aeon Robotics")
-
-    def test_404s_for_unknown_account(self):
-        response = self.client.get("/accounts/acct-does-not-exist")
-
-        self.assertEqual(response.status_code, 404)
+        result = next(json.loads(d) for k, d in _parse_sse(response.text) if k == "tool_result")[
+            "result"
+        ]
+        self.assertEqual(result["id"], "acct-1")
 
 
 class TicketsEndpointTests(ApiTestCase):
-    def test_create_then_list_round_trips(self):
+    def test_a_customer_files_a_ticket_for_their_own_account(self):
         create_response = self.client.post(
             "/tickets",
             json={
-                "account_id": "acct-1",
+                "account_id": "acct-2",  # ignored: the login decides
                 "subject": "Double charge",
                 "summary": "Charged twice",
                 "priority": "high",
@@ -166,22 +182,22 @@ class TicketsEndpointTests(ApiTestCase):
         )
         self.assertEqual(create_response.status_code, 200)
         self.assertEqual(create_response.json()["id"], "TCK-1001")
+        self.assertEqual(create_response.json()["account_id"], "acct-1")
 
-        list_response = self.client.get("/tickets")
-        self.assertEqual(len(list_response.json()), 1)
-        self.assertEqual(list_response.json()[0]["subject"], "Double charge")
-
-    def test_list_filters_by_account_id(self):
+    def test_an_admin_lists_tickets_and_can_filter_by_account(self):
         self.ticket_store.create_ticket("acct-1", "A", "A", "low")
         self.ticket_store.create_ticket("acct-2", "B", "B", "low")
+        admin = TestClient(app)
+        self.login(admin, "admin@acme.example", ADMIN)
 
-        response = self.client.get("/tickets", params={"account_id": "acct-2"})
+        everything = admin.get("/tickets")
+        one = admin.get("/tickets", params={"account_id": "acct-2"})
 
-        self.assertEqual([t["subject"] for t in response.json()], ["B"])
+        self.assertEqual([t["subject"] for t in everything.json()], ["A", "B"])
+        self.assertEqual([t["subject"] for t in one.json()], ["B"])
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_customer_cannot_list_tickets(self):
+        self.assertEqual(self.client.get("/tickets").status_code, 401)
 
 
 CONVERSATION_ID = "0b6a4f0e-4c1d-4c84-9a52-1d3f6f7c9a10"
@@ -209,7 +225,6 @@ class ConversationCaptureTests(ApiTestCase):
             "/chat",
             json={
                 "query": "How do I rotate an API key?",
-                "account_id": "acct-1",
                 "conversation_id": CONVERSATION_ID,
             },
         )
@@ -228,7 +243,7 @@ class ConversationCaptureTests(ApiTestCase):
 
     def test_a_second_message_with_the_same_id_adds_a_turn(self):
         self._use_chat_fn([self._answer("One."), self._answer("Two.")])
-        body = {"account_id": "acct-1", "conversation_id": CONVERSATION_ID}
+        body = {"conversation_id": CONVERSATION_ID}
 
         self.client.post("/chat", json={**body, "query": "first"})
         self.client.post("/chat", json={**body, "query": "second"})
@@ -239,7 +254,7 @@ class ConversationCaptureTests(ApiTestCase):
     def test_without_an_id_the_server_starts_a_conversation_and_returns_its_id(self):
         self._use_chat_fn([self._answer()])
 
-        response = self.client.post("/chat", json={"query": "hi", "account_id": "acct-1"})
+        response = self.client.post("/chat", json={"query": "hi"})
 
         final = json.loads(_parse_sse(response.text)[-1][1])
         self.assertTrue(final["conversation_id"])
@@ -270,7 +285,6 @@ class ConversationCaptureTests(ApiTestCase):
             "/chat",
             json={
                 "query": "charged twice",
-                "account_id": "acct-1",
                 "conversation_id": CONVERSATION_ID,
             },
         )
@@ -283,6 +297,9 @@ class ConversationCaptureTests(ApiTestCase):
             def save_turn(self, *args, **kwargs):
                 raise RuntimeError("database is down")
 
+            def get_conversation(self, *args, **kwargs):
+                raise RuntimeError("database is down")
+
         app.dependency_overrides[get_stores] = lambda: Stores(
             vector_store=self.vector_store,
             account_store=self.account_store,
@@ -292,7 +309,7 @@ class ConversationCaptureTests(ApiTestCase):
         self._use_chat_fn([self._answer("Still answered.")])
 
         with self.assertLogs("deskpilot.api", level="ERROR"):
-            response = self.client.post("/chat", json={"query": "hi", "account_id": "acct-1"})
+            response = self.client.post("/chat", json={"query": "hi"})
 
         self.assertEqual(response.status_code, 200)
         final = json.loads(_parse_sse(response.text)[-1][1])
@@ -301,8 +318,10 @@ class ConversationCaptureTests(ApiTestCase):
     def test_a_bad_conversation_id_is_rejected(self):
         self._use_chat_fn([self._answer()])
 
-        response = self.client.post(
-            "/chat", json={"query": "hi", "account_id": "acct-1", "conversation_id": "not-a-uuid"}
-        )
+        response = self.client.post("/chat", json={"query": "hi", "conversation_id": "not-a-uuid"})
 
         self.assertEqual(response.status_code, 422)
+
+
+if __name__ == "__main__":
+    unittest.main()
