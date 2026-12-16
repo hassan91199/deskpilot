@@ -56,6 +56,10 @@ class ConversationStore(Protocol):
 
     def get_conversation(self, conversation_id: str) -> Conversation | None: ...
 
+    def ticket_turns(self) -> dict[str, tuple[str, int]]:
+        """Each ticket id -> (conversation id, turn number) of the chat that filed it."""
+        ...
+
 
 class InMemoryConversationStore:
     def __init__(self) -> None:
@@ -110,3 +114,11 @@ class InMemoryConversationStore:
 
     def get_conversation(self, conversation_id: str) -> Conversation | None:
         return self._conversations.get(conversation_id)
+
+    def ticket_turns(self) -> dict[str, tuple[str, int]]:
+        return {
+            turn.ticket_id: (c.id, turn.seq)
+            for c in self._conversations.values()
+            for turn in c.turns
+            if turn.ticket_id
+        }

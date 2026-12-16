@@ -55,6 +55,13 @@ class InMemoryConversationStoreTests(unittest.TestCase):
 
         self.assertEqual([s.id for s in self.store.list_conversations("acct-1")], ["c1"])
 
+    def test_ticket_turns_maps_each_ticket_to_its_conversation_and_turn(self):
+        self.store.save_turn("c1", "acct-1", "q", "a", EVENTS, None)
+        self.store.save_turn("c1", "acct-1", "charged twice", "a", EVENTS, "TCK-1001")
+        self.store.save_turn("c2", "acct-2", "q", "a", EVENTS, "TCK-1002")
+
+        self.assertEqual(self.store.ticket_turns(), {"TCK-1001": ("c1", 2), "TCK-1002": ("c2", 1)})
+
     def test_stored_events_are_a_copy(self):
         events = [dict(e) for e in EVENTS]
         self.store.save_turn("c1", "acct-1", "q", "a", events, None)

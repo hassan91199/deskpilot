@@ -112,3 +112,10 @@ class PgConversationStore:  # pragma: no cover
             ).fetchall()
         turns = [Turn(str(head[0]), r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
         return Conversation(str(head[0]), head[1], head[2], turns)
+
+    def ticket_turns(self) -> dict[str, tuple[str, int]]:
+        with psycopg.connect(self._dsn) as conn:
+            rows = conn.execute(
+                "SELECT ticket_id, conversation_id, seq FROM turns WHERE ticket_id IS NOT NULL"
+            ).fetchall()
+        return {r[0]: (str(r[1]), r[2]) for r in rows}

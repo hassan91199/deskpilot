@@ -12,9 +12,13 @@ from deskpilot.conversations_store import InMemoryConversationStore
 from deskpilot.retrieval import Chunk, InMemoryVectorStore
 from deskpilot.tickets_store import InMemoryTicketStore
 
-ACCOUNTS = [{"id": "acct-1", "name": "Aeon Robotics", "email": "ops@aeon.example"}]
+ACCOUNTS = [
+    {"id": "acct-1", "name": "Aeon Robotics", "email": "ops@aeon.example"},
+    {"id": "acct-2", "name": "Blue Harbor Logistics", "email": "billing@blue.example"},
+]
 SUBSCRIPTIONS = [
     {"account_id": "acct-1", "plan": "pro", "seats_used": 8, "seat_limit": 10},
+    {"account_id": "acct-2", "plan": "starter", "seats_used": 2, "seat_limit": 5},
 ]
 PASSWORD = "correct horse battery staple"
 PASSWORD_HASH = hash_password(PASSWORD)  # once: hashing is slow on purpose
@@ -184,20 +188,16 @@ class TicketsEndpointTests(ApiTestCase):
         self.assertEqual(create_response.json()["id"], "TCK-1001")
         self.assertEqual(create_response.json()["account_id"], "acct-1")
 
-    def test_an_admin_lists_tickets_and_can_filter_by_account(self):
+    def test_an_admin_lists_tickets(self):
         self.ticket_store.create_ticket("acct-1", "A", "A", "low")
         self.ticket_store.create_ticket("acct-2", "B", "B", "low")
         admin = TestClient(app)
         self.login(admin, "admin@acme.example", ADMIN)
 
-        everything = admin.get("/tickets")
-        one = admin.get("/tickets", params={"account_id": "acct-2"})
+        self.assertEqual([t["subject"] for t in admin.get("/admin/tickets").json()], ["A", "B"])
 
-        self.assertEqual([t["subject"] for t in everything.json()], ["A", "B"])
-        self.assertEqual([t["subject"] for t in one.json()], ["B"])
-
-    def test_a_customer_cannot_list_tickets(self):
-        self.assertEqual(self.client.get("/tickets").status_code, 401)
+    def test_the_old_open_list_is_gone(self):
+        self.assertEqual(self.client.get("/tickets").status_code, 405)
 
 
 CONVERSATION_ID = "0b6a4f0e-4c1d-4c84-9a52-1d3f6f7c9a10"

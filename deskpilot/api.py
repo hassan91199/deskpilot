@@ -366,10 +366,78 @@ def create_ticket_endpoint(
     return _ticket_dict(ticket)
 
 
-@app.get("/tickets")
-def list_tickets_endpoint(
+# ---------- admin side (DP-17): what customers asked and how each answer was made ----------
+
+
+def _account_name(stores: Stores, account_id: str) -> str:
+    account = stores.account_store.get_account(account_id)
+    return account["name"] if account else account_id
+
+
+@app.get("/admin/conversations")
+def admin_conversations(
     account_id: str | None = None,
     _: User = Depends(current_admin),
     stores: Stores = Depends(get_stores),
 ) -> list[dict]:
-    return [_ticket_dict(t) for t in stores.ticket_store.list_tickets(account_id=account_id)]
+    return [
+        {
+            "id": c.id,
+            "account_id": c.account_id,
+            "account_name": _account_name(stores, c.account_id),
+            "started_at": c.started_at.isoformat(),
+            "first_question": c.first_question,
+            "turn_count": c.turn_count,
+            "ticket_ids": c.ticket_ids,
+        }
+        for c in stores.conversation_store.list_conversations(account_id)
+    ]
+
+
+@app.get("/admin/conversations/{conversation_id}")
+def admin_conversation(
+    conversation_id: uuid.UUID,
+    _: User = Depends(current_admin),
+    stores: Stores = Depends(get_stores),
+) -> dict:
+    conversation = stores.conversation_store.get_conversation(str(conversation_id))
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    return {
+        "id": conversation.id,
+        "account_id": conversation.account_id,
+        "account_name": _account_name(stores, conversation.account_id),
+        "started_at": conversation.started_at.isoformat(),
+        "turns": [
+            {
+                "seq": t.seq,
+                "user_query": t.user_query,
+                "reply": t.reply,
+                "events": t.events,
+                "ticket_id": t.ticket_id,
+                "created_at": t.created_at.isoformat(),
+            }
+            for t in conversation.turns
+        ],
+    }
+
+
+@app.get("/admin/tickets")
+def admin_tickets(
+    account_id: str | None = None,
+    _: User = Depends(current_admin),
+    stores: Stores = Depends(get_stores),
+) -> list[dict]:
+    from_chat = stores.conversation_store.ticket_turns()
+    rows = []
+    for ticket in stores.ticket_store.list_tickets(account_id=account_id):
+        conversation_id, turn = from_chat.get(ticket.id, (None, None))
+        rows.append(
+            {
+                **_ticket_dict(ticket),
+                "account_name": _account_name(stores, ticket.account_id),
+                "conversation_id": conversation_id,
+                "turn": turn,
+            }
+        )
+    return rows
