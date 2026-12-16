@@ -17,7 +17,9 @@ never anything from the model's tool-call arguments.
 """
 
 import json
+import logging
 import os
+import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -31,8 +33,10 @@ from pydantic import BaseModel
 from deskpilot.accounts_store import AccountStore, InMemoryAccountStore
 from deskpilot.agent import AgentDeps, AgentResult, ChatFn, run_turn_events
 from deskpilot.config import database_url
+from deskpilot.conversations_store import ConversationStore
 from deskpilot.embeddings import embed_texts
 from deskpilot.llm import chat_completion
+from deskpilot.pg_conversation_store import PgConversationStore
 from deskpilot.pg_ticket_store import PgTicketStore
 from deskpilot.pgvector_store import PgVectorStore
 from deskpilot.retrieval import EmbedFn, VectorStore
@@ -48,8 +52,13 @@ async def lifespan(app: FastAPI):  # pragma: no cover - real DB, exercised by ru
     ticket_store = PgTicketStore(database_url())
     ticket_store.ensure_schema()
     app.state.ticket_store = ticket_store
+    conversation_store = PgConversationStore(database_url())
+    conversation_store.ensure_schema()
+    app.state.conversation_store = conversation_store
     yield
 
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="DeskPilot", lifespan=lifespan)
 
@@ -86,6 +95,7 @@ class Stores:
     vector_store: VectorStore
     account_store: AccountStore
     ticket_store: TicketStore
+    conversation_store: ConversationStore
 
 
 def get_stores(request: Request) -> Stores:  # pragma: no cover - always overridden in tests
@@ -93,6 +103,7 @@ def get_stores(request: Request) -> Stores:  # pragma: no cover - always overrid
         vector_store=request.app.state.vector_store,
         account_store=request.app.state.account_store,
         ticket_store=request.app.state.ticket_store,
+        conversation_store=request.app.state.conversation_store,
     )
 
 
@@ -119,6 +130,9 @@ class ChatRequest(BaseModel):
     query: str
     account_id: str = SESSION_ACCOUNT_ID
     history: list[HistoryMessage] = []
+    # One per chat (DP-17): the browser sends it back so later turns join the same
+    # conversation; without one the server starts a new conversation.
+    conversation_id: uuid.UUID | None = None
 
 
 class TicketRequest(BaseModel):
@@ -133,22 +147,41 @@ def _sse(event: str, data: dict) -> str:
 
 
 def _stream_chat(
-    query: str, chat_fn: ChatFn, deps: AgentDeps, history: list[dict]
+    query: str,
+    chat_fn: ChatFn,
+    deps: AgentDeps,
+    history: list[dict],
+    conversation_store: ConversationStore,
+    conversation_id: str,
 ) -> Iterator[str]:
+    trace: list[dict] = []
     for event in run_turn_events(query, chat_fn, deps, history=history):
         if event.kind == "final":
             result: AgentResult = event.data
-            yield _sse(
-                "final",
-                {
-                    "reply": result.answer,
-                    "tool_calls": result.tool_calls,
-                    "cited_doc_ids": result.cited_doc_ids,
-                    "ticket_id": result.ticket_id,
-                    "sources": result.sources,
-                },
-            )
+            final = {
+                "reply": result.answer,
+                "tool_calls": result.tool_calls,
+                "cited_doc_ids": result.cited_doc_ids,
+                "ticket_id": result.ticket_id,
+                "sources": result.sources,
+            }
+            # Saved before the final event goes out, so a customer who closes the page
+            # right after the answer is still recorded. A failed save must never cost
+            # the customer their answer.
+            try:
+                conversation_store.save_turn(
+                    conversation_id,
+                    deps.session_account_id,
+                    query,
+                    result.answer,
+                    [*trace, {"kind": "final", **final}],
+                    result.ticket_id,
+                )
+            except Exception:
+                logger.exception("could not save conversation %s", conversation_id)
+            yield _sse("final", {**final, "conversation_id": conversation_id})
         else:
+            trace.append({"kind": event.kind, **event.data})
             yield _sse(event.kind, event.data)
 
 
@@ -178,8 +211,12 @@ def chat(
         session_account_id=chat_request.account_id,
     )
     history = [m.model_dump() for m in chat_request.history[-MAX_HISTORY_MESSAGES:]]
+    conversation_id = str(chat_request.conversation_id or uuid.uuid4())
     return StreamingResponse(
-        _stream_chat(chat_request.query, chat_fn, deps, history), media_type="text/event-stream"
+        _stream_chat(
+            chat_request.query, chat_fn, deps, history, stores.conversation_store, conversation_id
+        ),
+        media_type="text/event-stream",
     )
 
 

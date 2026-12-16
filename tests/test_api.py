@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from deskpilot.accounts_store import InMemoryAccountStore
 from deskpilot.agent import AssistantMessage, ToolCall
 from deskpilot.api import Stores, app, get_chat_fn, get_embed_fn, get_stores
+from deskpilot.conversations_store import InMemoryConversationStore
 from deskpilot.retrieval import Chunk, InMemoryVectorStore
 from deskpilot.tickets_store import InMemoryTicketStore
 
@@ -49,11 +50,13 @@ class ApiTestCase(unittest.TestCase):
         )
         self.account_store = InMemoryAccountStore(ACCOUNTS, SUBSCRIPTIONS)
         self.ticket_store = InMemoryTicketStore()
+        self.conversation_store = InMemoryConversationStore()
 
         app.dependency_overrides[get_stores] = lambda: Stores(
             vector_store=self.vector_store,
             account_store=self.account_store,
             ticket_store=self.ticket_store,
+            conversation_store=self.conversation_store,
         )
         app.dependency_overrides[get_embed_fn] = lambda: lambda texts: [[1.0, 0.0] for _ in texts]
         self.client = TestClient(app)
@@ -179,3 +182,127 @@ class TicketsEndpointTests(ApiTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+CONVERSATION_ID = "0b6a4f0e-4c1d-4c84-9a52-1d3f6f7c9a10"
+
+
+class ConversationCaptureTests(ApiTestCase):
+    def _answer(self, text="Here you go."):
+        return AssistantMessage(content=text, tool_calls=[])
+
+    def _search_then_answer(self):
+        return [
+            AssistantMessage(
+                content=None,
+                tool_calls=[
+                    ToolCall(id="c1", name="search_docs", arguments={"query": "rotate key"})
+                ],
+            ),
+            self._answer("Here's how to rotate your key."),
+        ]
+
+    def test_a_turn_is_saved_with_its_full_trace(self):
+        self._use_chat_fn(self._search_then_answer())
+
+        response = self.client.post(
+            "/chat",
+            json={
+                "query": "How do I rotate an API key?",
+                "account_id": "acct-1",
+                "conversation_id": CONVERSATION_ID,
+            },
+        )
+
+        final = json.loads(_parse_sse(response.text)[-1][1])
+        self.assertEqual(final["conversation_id"], CONVERSATION_ID)
+        conversation = self.conversation_store.get_conversation(CONVERSATION_ID)
+        self.assertEqual(conversation.account_id, "acct-1")
+        turn = conversation.turns[0]
+        self.assertEqual(turn.user_query, "How do I rotate an API key?")
+        self.assertEqual(turn.reply, "Here's how to rotate your key.")
+        self.assertEqual([e["kind"] for e in turn.events], ["tool_call", "tool_result", "final"])
+        self.assertEqual(turn.events[0]["arguments"], {"query": "rotate key"})
+        self.assertEqual(turn.events[1]["result"]["chunks"][0]["doc_id"], "rotating-an-api-key")
+        self.assertEqual(turn.events[2]["sources"][0]["doc_title"], "Rotating an API Key")
+
+    def test_a_second_message_with_the_same_id_adds_a_turn(self):
+        self._use_chat_fn([self._answer("One."), self._answer("Two.")])
+        body = {"account_id": "acct-1", "conversation_id": CONVERSATION_ID}
+
+        self.client.post("/chat", json={**body, "query": "first"})
+        self.client.post("/chat", json={**body, "query": "second"})
+
+        turns = self.conversation_store.get_conversation(CONVERSATION_ID).turns
+        self.assertEqual([t.user_query for t in turns], ["first", "second"])
+
+    def test_without_an_id_the_server_starts_a_conversation_and_returns_its_id(self):
+        self._use_chat_fn([self._answer()])
+
+        response = self.client.post("/chat", json={"query": "hi", "account_id": "acct-1"})
+
+        final = json.loads(_parse_sse(response.text)[-1][1])
+        self.assertTrue(final["conversation_id"])
+        self.assertIsNotNone(self.conversation_store.get_conversation(final["conversation_id"]))
+
+    def test_the_ticket_id_is_kept_on_the_turn(self):
+        self._use_chat_fn(
+            [
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(
+                            id="c1",
+                            name="create_ticket",
+                            arguments={
+                                "subject": "Double charge",
+                                "summary": "Twice",
+                                "priority": "high",
+                            },
+                        )
+                    ],
+                ),
+                self._answer("Filed."),
+            ]
+        )
+
+        self.client.post(
+            "/chat",
+            json={
+                "query": "charged twice",
+                "account_id": "acct-1",
+                "conversation_id": CONVERSATION_ID,
+            },
+        )
+
+        turn = self.conversation_store.get_conversation(CONVERSATION_ID).turns[0]
+        self.assertEqual(turn.ticket_id, self.ticket_store.list_tickets()[0].id)
+
+    def test_a_failing_store_never_breaks_the_answer(self):
+        class BrokenStore:
+            def save_turn(self, *args, **kwargs):
+                raise RuntimeError("database is down")
+
+        app.dependency_overrides[get_stores] = lambda: Stores(
+            vector_store=self.vector_store,
+            account_store=self.account_store,
+            ticket_store=self.ticket_store,
+            conversation_store=BrokenStore(),
+        )
+        self._use_chat_fn([self._answer("Still answered.")])
+
+        with self.assertLogs("deskpilot.api", level="ERROR"):
+            response = self.client.post("/chat", json={"query": "hi", "account_id": "acct-1"})
+
+        self.assertEqual(response.status_code, 200)
+        final = json.loads(_parse_sse(response.text)[-1][1])
+        self.assertEqual(final["reply"], "Still answered.")
+
+    def test_a_bad_conversation_id_is_rejected(self):
+        self._use_chat_fn([self._answer()])
+
+        response = self.client.post(
+            "/chat", json={"query": "hi", "account_id": "acct-1", "conversation_id": "not-a-uuid"}
+        )
+
+        self.assertEqual(response.status_code, 422)
