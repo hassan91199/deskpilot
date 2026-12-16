@@ -2,8 +2,10 @@
 """Record the real DeskPilot UI, paced against demo/build/narration.json's
 per-scene durations. Requires the real stack already running:
   - docker compose up -d postgres (+ ingest already run)
-  - API on http://localhost:8000
+  - API on http://localhost:8000 (users seeded with `python -m deskpilot.seed_users`)
   - frontend (`npm run dev`) on http://localhost:3000
+  - DEMO_PASSWORD_ACCT1 and DEMO_PASSWORD_ADMIN in the environment (the
+    passwords the seed step used or printed)
 
 Writes demo/build/raw.webm and demo/build/cues.json (each scene's narration
 start time on the recording's own clock, used by compose.py to place audio
@@ -14,6 +16,7 @@ Run with demo/.venv's interpreter.
 """
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -22,7 +25,9 @@ from playwright.sync_api import sync_playwright
 DEMO_DIR = Path(__file__).parent
 BUILD_DIR = DEMO_DIR / "build"
 SHOTS_DIR = BUILD_DIR / "shots"
-FRONTEND_URL = "http://localhost:3000"
+FRONTEND_URL = os.environ.get("DEMO_FRONTEND_URL", "http://localhost:3000")
+CUSTOMER_EMAIL = "ops@aeonrobotics.example"
+ADMIN_EMAIL = "admin@acmecloud.example"
 LEAD_S = 0.6  # narration starts slightly before the mouse begins moving
 TAIL_S = 1.0  # hold after narration + action both finish
 
@@ -108,6 +113,26 @@ def run_intro_scene(scene_start: float, narration_duration: float) -> dict:
     return {"narration_start": narration_start}
 
 
+def sign_in(page, email: str, password: str, login_path: str, expect: str) -> None:
+    page.goto(f"{FRONTEND_URL}{login_path}")
+    page.get_by_label("Email").fill(email)
+    page.get_by_label("Password").fill(password)
+    page.locator("button[type=submit]").click()
+    page.wait_for_url(f"**{expect}")
+
+
+def run_admin_scene(page, scene_start: float, narration_duration: float) -> dict:
+    narration_start = time.monotonic() - scene_start
+    sign_in(page, ADMIN_EMAIL, os.environ["DEMO_PASSWORD_ADMIN"], "/admin/login", "/admin")
+    page.get_by_role("button", name="I was charged twice, refund me.").click()
+    page.get_by_text("Customer asked:").first.wait_for()
+    now = time.monotonic() - scene_start
+    target_end = narration_start + narration_duration + TAIL_S
+    if target_end > now:
+        time.sleep(target_end - now)
+    return {"narration_start": narration_start}
+
+
 def main() -> None:
     narration = {
         s["id"]: s for s in json.loads((BUILD_DIR / "narration.json").read_text())
@@ -132,8 +157,8 @@ def main() -> None:
         # own clock does - starting it earlier reads every cue late.
         scene_start = time.monotonic()
 
-        page.goto(FRONTEND_URL)
-        page.wait_for_selector("text=DeskPilot is thinking", state="hidden", timeout=5_000)
+        sign_in(page, CUSTOMER_EMAIL, os.environ["DEMO_PASSWORD_ACCT1"], "/login", "/dashboard")
+        page.get_by_role("button", name="Have a question? Reach out to us").click()
         page.get_by_placeholder("Ask DeskPilot…").wait_for(state="visible")
 
         cues = []
@@ -141,6 +166,9 @@ def main() -> None:
             n = narration[scene["id"]]
             if "query" in scene:
                 result = run_query_scene(page, scene_start, n["duration"], scene["query"])
+                page.screenshot(path=str(SHOTS_DIR / f"{scene['id']}.png"))
+            elif scene["id"] == "admin-trace":
+                result = run_admin_scene(page, scene_start, n["duration"])
                 page.screenshot(path=str(SHOTS_DIR / f"{scene['id']}.png"))
             else:
                 result = run_intro_scene(scene_start, n["duration"])

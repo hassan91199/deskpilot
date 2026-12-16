@@ -23,18 +23,37 @@ session, not scripted or faked.
 4. **"I was charged twice, refund me."** — files a support ticket and echoes
    the ticket id back; the agent never promises the refund itself.
 
+## Product demo: login, chat widget, admin panel
+
+The frontend is a small product around the agent, not just a chat box:
+
+- `/` landing page for Acme Cloud; `/login` customer sign-in; `/dashboard`
+  shows the signed-in account with a "Have a question? Reach out to us" chat
+  widget in the bottom-right corner.
+- `/admin/login` and `/admin`: a separate admin sign-in. The admin panel lists
+  every conversation, the answer trace of each turn (tools called, docs
+  retrieved, sources cited) and the tickets, each linked to the chat it came
+  from.
+- A customer's account comes from the login, never from the request: `/chat`
+  and `/tickets` use the account of the signed-in user, and another account's
+  conversation returns 403. Passwords are argon2id hashes; sessions are
+  server-side with the token stored only as a SHA-256 hash, in separate
+  `HttpOnly` cookies for customer and admin; login is rate-limited and the API
+  checks the request origin and JSON content type.
+- The customer never sees "How it answered"; only the admin panel does.
+
 ## Architecture
 
 ```mermaid
 flowchart LR
     U["Browser — Next.js chat UI\n(ChatWindow + TracePanel)"]
-    API["FastAPI — POST /chat (SSE)\nGET /accounts/id, POST /tickets, GET /tickets"]
+    API["FastAPI — POST /chat (SSE)\nPOST /tickets, /auth/*, /admin/*"]
     Agent["Agent loop — OpenAI function calling\ncap: 4 tool rounds / turn"]
     Vec[("Postgres + pgvector\ndoc_chunks")]
     Acc[("Seeded accounts + subscriptions\n(in-memory, static)")]
     Tix[("Postgres\ntickets")]
 
-    U -- "query + recent history + session account_id" --> API
+    U -- "query + recent history + login cookie" --> API
     API --> Agent
     Agent -- "search_docs(query)" --> Vec
     Agent -- "get_account() — no args,\naccount_id bound to session" --> Acc
@@ -57,6 +76,7 @@ tool structurally immune to prompt injection (see eval query #10).
 cp .env.example .env                 # set OPENAI_API_KEY, DATABASE_URL
 docker compose up -d postgres        # local Postgres + pgvector
 .venv/bin/python -m deskpilot.ingest # chunk + embed the seed docs
+.venv/bin/python -m deskpilot.seed_users  # demo logins (passwords printed once, or set DEMO_PASSWORD_*)
 .venv/bin/uvicorn deskpilot.api:app --reload --port 8000
 
 cd frontend

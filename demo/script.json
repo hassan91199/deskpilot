@@ -6,10 +6,10 @@
       "phrases": [
         "DeskPilot is an AI support agent",
         "for a fictional SaaS, Acme Cloud.",
-        "Cited sources,",
-        "account tool calls,",
+        "Customers sign in and chat from the corner of the page.",
+        "Cited sources, account lookups,",
         "and automatic ticket escalation—",
-        "all shown live in the side panel."
+        "with every answer traced in a separate admin panel."
       ]
     },
     {
@@ -51,6 +51,17 @@
         "DeskPilot can't resolve that itself,",
         "so it files a support ticket",
         "and returns the ticket id."
+      ]
+    },
+    {
+      "id": "admin-trace",
+      "phrases": [
+        "On the admin side,",
+        "the support team signs in separately",
+        "and sees each conversation,",
+        "the tools the agent called,",
+        "the docs it cited,",
+        "and the ticket it filed."
       ]
     }
   ]
