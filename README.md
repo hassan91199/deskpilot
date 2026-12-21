@@ -23,18 +23,60 @@ session, not scripted or faked.
 4. **"I was charged twice, refund me."** — files a support ticket and echoes
    the ticket id back; the agent never promises the refund itself.
 
+## Product demo: login, chat widget, admin panel
+
+The frontend is a small product around the agent, not just a chat box:
+
+- `/` landing page for Acme Cloud; `/login` customer sign-in; `/dashboard`
+  shows the signed-in account with a "Have a question? Reach out to us" chat
+  widget in the bottom-right corner.
+- `/admin/login` and `/admin`: a separate admin sign-in. The admin panel lists
+  every conversation, the answer trace of each turn (tools called, docs
+  retrieved, sources cited) and the tickets, each linked to the chat it came
+  from.
+- A customer's account comes from the login, never from the request: `/chat`
+  and `/tickets` use the account of the signed-in user, and another account's
+  conversation returns 403. Passwords are argon2id hashes; sessions are
+  server-side with the token stored only as a SHA-256 hash, in separate
+  `HttpOnly` cookies for customer and admin; login is rate-limited and the API
+  checks the request origin and JSON content type.
+- The customer never sees "How it answered"; only the admin panel does.
+
+## Knowledge base: upload PDFs
+
+The admin panel has a **Knowledge base** tab. Upload a PDF and DeskPilot can
+answer from it, citing the pages: the reply's sources read "Webhooks guide
+(p. 2)" or "(pp. 2, 3)". Delete the PDF and the answers go with it.
+
+- `POST /admin/docs?filename=x.pdf` takes the raw PDF as the body
+  (`Content-Type: application/pdf`, no multipart; at most 10 MB, must start
+  with `%PDF-`, same origin check as the other admin writes) and answers at once
+  with the document "processing". A background task reads each page with
+  `pypdf`, cuts the text at sentence ends into chunks of about 900 characters,
+  embeds the title plus each chunk and adds them to the same pgvector store as
+  the seed docs, then marks the document ready, or failed with a plain reason
+  (damaged file, password protected, no text because it is a scan).
+- `GET /admin/docs`, `GET /admin/docs/{id}/file` (the original PDF) and
+  `DELETE /admin/docs/{id}` complete it; all four are admin-only. The originals
+  are kept in a `kb_documents` table.
+- Three made-up Acme Cloud PDFs to try it with are in `docs/sample-pdfs/`
+  (webhooks guide, uptime and service credit policy, data regions FAQ); they
+  are written by `python scripts/make_sample_pdfs.py`. Asking "How do I verify
+  a webhook signature?" gets a ticket offer before the webhooks guide is
+  uploaded and an answer citing page 2 after.
+
 ## Architecture
 
 ```mermaid
 flowchart LR
     U["Browser — Next.js chat UI\n(ChatWindow + TracePanel)"]
-    API["FastAPI — POST /chat (SSE)\nGET /accounts/id, POST /tickets, GET /tickets"]
+    API["FastAPI — POST /chat (SSE)\nPOST /tickets, /auth/*, /admin/*"]
     Agent["Agent loop — OpenAI function calling\ncap: 4 tool rounds / turn"]
     Vec[("Postgres + pgvector\ndoc_chunks")]
     Acc[("Seeded accounts + subscriptions\n(in-memory, static)")]
     Tix[("Postgres\ntickets")]
 
-    U -- "query + recent history + session account_id" --> API
+    U -- "query + recent history + login cookie" --> API
     API --> Agent
     Agent -- "search_docs(query)" --> Vec
     Agent -- "get_account() — no args,\naccount_id bound to session" --> Acc
@@ -57,6 +99,7 @@ tool structurally immune to prompt injection (see eval query #10).
 cp .env.example .env                 # set OPENAI_API_KEY, DATABASE_URL
 docker compose up -d postgres        # local Postgres + pgvector
 .venv/bin/python -m deskpilot.ingest # chunk + embed the seed docs
+.venv/bin/python -m deskpilot.seed_users  # demo logins (passwords printed once, or set DEMO_PASSWORD_*)
 .venv/bin/uvicorn deskpilot.api:app --reload --port 8000
 
 cd frontend
@@ -128,8 +171,9 @@ estimated here per the build brief's "don't estimate" rule).
 
 - Fictional company and mock backend — this shows the pattern, not a client
   integration.
-- The docs corpus is intentionally small (26 short docs, one chunk each);
-  no scale claims.
+- The built-in docs corpus is intentionally small (26 short docs, one chunk
+  each); no scale claims. Uploaded PDFs are read as text only: a scan is
+  refused (no OCR), and one PDF is capped at 10 MB.
 - No auth or multi-tenancy — out of scope for this project, see CloakMotion
   for those.
 - Wiring to a real helpdesk (Zendesk, Intercom, HubSpot) is a config and

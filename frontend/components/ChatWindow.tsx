@@ -2,20 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { Source } from "@/lib/api";
+import { type Source, sourceLabel } from "@/lib/api";
 
 export type Message = {
   role: "user" | "assistant";
   content: string;
   sources?: Source[];
 };
-
-const SUGGESTED_QUESTIONS = [
-  "How do I rotate an API key?",
-  "What plan am I on?",
-  "Can I add 5 more seats on my plan?",
-  "I was charged twice, refund me.",
-];
 
 function Avatar() {
   return (
@@ -43,7 +36,7 @@ function SourceChips({ sources }: { sources: Source[] }) {
             onClick={() => setOpenId(source.doc_id === openId ? null : source.doc_id)}
             className="rounded-full border border-indigo-200 px-2.5 py-0.5 text-xs text-indigo-700 hover:bg-indigo-50 aria-expanded:bg-indigo-50 dark:border-indigo-900 dark:text-indigo-300 dark:hover:bg-indigo-950 dark:aria-expanded:bg-indigo-950"
           >
-            {source.doc_title}
+            {sourceLabel(source)}
           </button>
         ))}
       </div>
@@ -51,7 +44,7 @@ function SourceChips({ sources }: { sources: Source[] }) {
         <p
           // jsdom has no scrollIntoView, hence the optional call.
           ref={(el) => el?.scrollIntoView?.({ block: "nearest" })}
-          className="mt-2 border-l-2 border-indigo-300 pl-3 text-xs text-zinc-600 dark:border-indigo-800 dark:text-zinc-400">
+          className="mt-2 max-h-48 overflow-y-auto border-l-2 border-indigo-300 pl-3 text-xs whitespace-pre-line text-zinc-600 dark:border-indigo-800 dark:text-zinc-400">
           {open.text}
         </p>
       )}
@@ -82,27 +75,13 @@ function Bubble({ message }: { message: Message }) {
   );
 }
 
-function Greeting({ onPick }: { onPick: (query: string) => void }) {
+function Greeting() {
   return (
     <div className="flex gap-2">
       <Avatar />
-      <div className="space-y-3">
-        <p className="rounded-2xl bg-zinc-100 px-3.5 py-2 text-sm text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100">
-          Hi, I&apos;m DeskPilot. Ask a product question, check your plan, or report an issue.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {SUGGESTED_QUESTIONS.map((question) => (
-            <button
-              key={question}
-              type="button"
-              onClick={() => onPick(question)}
-              className="rounded-full border border-zinc-300 px-3 py-1.5 text-left text-sm text-zinc-700 hover:border-indigo-400 hover:text-indigo-700 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
-            >
-              {question}
-            </button>
-          ))}
-        </div>
-      </div>
+      <p className="rounded-2xl bg-zinc-100 px-3.5 py-2 text-sm text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100">
+        Hi, I&apos;m DeskPilot. How can I help?
+      </p>
     </div>
   );
 }
@@ -134,7 +113,7 @@ export function ChatWindow({
   return (
     <div className="flex h-full flex-col">
       <div ref={listRef} data-testid="message-list" className="flex-1 space-y-4 overflow-y-auto p-4">
-        {messages.length === 0 && !pending && <Greeting onPick={onSend} />}
+        {messages.length === 0 && !pending && <Greeting />}
         {messages.map((message, i) => (
           <Bubble key={i} message={message} />
         ))}

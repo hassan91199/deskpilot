@@ -16,9 +16,14 @@ demo/.venv/bin/pip install edge-tts playwright
 ## Run
 
 1. Start the real stack (see the root README's "Run it"): Postgres + ingest,
-   the API on :8000, the frontend on :3000. The database should be empty of
-   demo tickets before recording — `docker exec deskpilot-postgres-1 psql -U
-   deskpilot -d deskpilot -c "DELETE FROM tickets;"` if a prior run left any.
+   the API on :8000, the frontend on :3000. Seed the logins with
+   `.venv/bin/python -m deskpilot.seed_users` (passwords come from
+   `DEMO_PASSWORD_ACCT1/ACCT2/ADMIN` or are generated and printed once; export
+   `DEMO_PASSWORD_ACCT1` and `DEMO_PASSWORD_ADMIN` for the recorder). The
+   database should be empty of demo tickets and chats before recording — reset
+   with `docker exec deskpilot-postgres-1 psql -U deskpilot -d deskpilot -c
+   "DELETE FROM tickets; DELETE FROM turns; DELETE FROM conversations; DELETE
+   FROM sessions;"` if a prior run left any.
 2. `demo/.venv/bin/python demo/synthesize.py` — synthesizes narration audio
    + per-word caption timings from `script.json` into `build/narration.json`
    (clips cached in `build/clips/`).

@@ -60,6 +60,7 @@ docker run --rm -p 8080:8080 --env-file .env deskpilot api   # run the API in th
 python -m eval.run_eval            # opt-in: the 10 locked queries against real APIs
 python -m deskpilot.cli            # opt-in: interactive agent loop against real APIs
 .venv/bin/uvicorn deskpilot.api:app --reload   # opt-in: the FastAPI app, real DB/OpenAI
+.venv/bin/python scripts/make_sample_pdfs.py   # rewrite docs/sample-pdfs/ (a test checks they match)
 .venv/bin/ruff format deskpilot eval tests scripts   # format
 cd frontend && npm test            # frontend: Vitest component/unit suite
 cd frontend && npx tsc --noEmit && npm run lint   # frontend: type-check + eslint

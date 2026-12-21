@@ -8,7 +8,7 @@ describe("ChatWindow", () => {
   it("shows a hint and no bubbles when there are no messages yet", () => {
     render(<ChatWindow messages={[]} pending={false} onSend={() => {}} />);
 
-    expect(screen.getByText(/ask a product question/i)).toBeInTheDocument();
+    expect(screen.getByText(/how can i help/i)).toBeInTheDocument();
   });
 
   it("renders each message in a bubble", () => {
@@ -62,14 +62,12 @@ describe("ChatWindow", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("offers suggested questions that send when clicked", async () => {
-    const user = userEvent.setup();
-    const onSend = vi.fn();
-    render(<ChatWindow messages={[]} pending={false} onSend={onSend} />);
+  it("opens with a plain greeting and no suggested questions", () => {
+    render(<ChatWindow messages={[]} pending={false} onSend={() => {}} />);
 
-    await user.click(screen.getByRole("button", { name: "What plan am I on?" }));
-
-    expect(onSend).toHaveBeenCalledWith("What plan am I on?");
+    expect(screen.getByText(/how can i help/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "What plan am I on?" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rotate an api key/i })).not.toBeInTheDocument();
   });
 
   it("shows a source chip that reveals the doc text when clicked", async () => {
@@ -87,6 +85,31 @@ describe("ChatWindow", () => {
     await user.click(screen.getByRole("button", { name: "Rotating an API Key" }));
 
     expect(screen.getByText("Open Settings.")).toBeInTheDocument();
+  });
+
+  it("shows the pages a PDF source was taken from", async () => {
+    const user = userEvent.setup();
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: "Compute an HMAC.",
+        sources: [
+          {
+            doc_id: "kb-1",
+            doc_title: "Webhooks guide",
+            text: "Check the HMAC.",
+            pages: [2, 3],
+          },
+          { doc_id: "rotate", doc_title: "Rotating an API Key", text: "Open Settings." },
+        ],
+      },
+    ];
+    render(<ChatWindow messages={messages} pending={false} onSend={() => {}} />);
+
+    expect(screen.getByRole("button", { name: "Rotating an API Key" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Webhooks guide (pp. 2, 3)" }));
+
+    expect(screen.getByText("Check the HMAC.")).toBeInTheDocument();
   });
 
   it("scrolls an opened source into view", async () => {
