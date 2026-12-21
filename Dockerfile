@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
 COPY deskpilot/ deskpilot/
 COPY eval/ eval/
 COPY scripts/ scripts/
+COPY docs/sample-pdfs/ docs/sample-pdfs/
 COPY tests/ tests/
 COPY pyproject.toml pyproject.toml
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
