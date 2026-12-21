@@ -44,7 +44,7 @@ function SourceChips({ sources }: { sources: Source[] }) {
         <p
           // jsdom has no scrollIntoView, hence the optional call.
           ref={(el) => el?.scrollIntoView?.({ block: "nearest" })}
-          className="mt-2 border-l-2 border-indigo-300 pl-3 text-xs whitespace-pre-line text-zinc-600 dark:border-indigo-800 dark:text-zinc-400">
+          className="mt-2 max-h-48 overflow-y-auto border-l-2 border-indigo-300 pl-3 text-xs whitespace-pre-line text-zinc-600 dark:border-indigo-800 dark:text-zinc-400">
           {open.text}
         </p>
       )}

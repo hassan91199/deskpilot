@@ -32,6 +32,11 @@ from deskpilot.tickets_store import TicketStore
 # Cap at 4 tool rounds per turn (AGENTS.md / build brief).
 DEFAULT_MAX_ROUNDS = 4
 
+# A PDF page is only cited if its similarity is at least this share of the best page of the
+# same PDF. Measured on the sample webhooks guide: the page that answers scores 0.75, the
+# other pages 0.41-0.44, which a plain 0.4 threshold would have cited too.
+PAGE_RELEVANCE = 0.75
+
 SYSTEM_PROMPT = """You are DeskPilot, the support agent for Acme Cloud, a SaaS product.
 
 Always resolve the user's question yourself using the available tools before replying. \
@@ -208,12 +213,19 @@ def _dispatch(name: str, arguments: dict, deps: AgentDeps) -> tuple[dict, str | 
         result = search_docs(arguments.get("query", ""), deps.vector_store, deps.embed_fn)
         if not result.confident:
             return {"confident": False, "message": "No confident match found."}, None, {}
+        # Retrieval returns the top few chunks even when only the first is a real match, so a
+        # PDF's other pages would otherwise be cited just for ranking near the top. A page is
+        # cited only if it is a confident match and scores close to its PDF's best page.
+        best_page_score: dict[str, float] = {}
+        for sc in result.chunks:
+            if sc.chunk.page is not None:
+                best = best_page_score.get(sc.chunk.doc_id, 0.0)
+                best_page_score[sc.chunk.doc_id] = max(best, sc.similarity)
         retrieved: dict[str, dict] = {}
         for sc in result.chunks:
-            # Retrieval returns the top few chunks even when only the first is a real
-            # match. A PDF's other chunks would otherwise add pages that merely ranked
-            # near the top, so a PDF page is only cited if it is a confident match itself.
-            if sc.chunk.page is not None and sc.similarity < DEFAULT_SIMILARITY_THRESHOLD:
+            if sc.chunk.page is not None and sc.similarity < max(
+                DEFAULT_SIMILARITY_THRESHOLD, PAGE_RELEVANCE * best_page_score[sc.chunk.doc_id]
+            ):
                 continue
             _merge_source(retrieved, _chunk_source(sc.chunk))
         chunks = [

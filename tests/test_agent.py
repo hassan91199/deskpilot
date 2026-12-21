@@ -471,6 +471,34 @@ class PdfSourceTests(unittest.TestCase):
         self.assertEqual(result.sources[0]["pages"], [2])
         self.assertNotIn("Retries.", result.sources[0]["text"])
 
+    def test_a_page_far_below_the_pdfs_best_page_is_not_cited_even_if_it_is_confident(self):
+        # Similarities to the query [1, 0]: 1.0, 0.8 and 0.5. All clear the 0.4 threshold, but
+        # 0.5 is under three quarters of the best page, so only pages 2 and 3 are cited.
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(1, "Intro."), [0.5, 0.866]),
+            (_pdf_chunk(2, "Check the HMAC."), [1.0, 0.0]),
+            (_pdf_chunk(3, "Retries."), [0.8, 0.6]),
+        )
+
+        result = run_turn("verify?", _search_then_reply("Do it."), _deps(vector_store=store))
+
+        self.assertEqual(result.sources[0]["pages"], [2, 3])
+        self.assertNotIn("Intro.", result.sources[0]["text"])
+
+    def test_each_pdf_is_judged_against_its_own_best_page(self):
+        uptime = _pdf_chunk(1, "Uptime promise.", doc_id="kb-2", title="Uptime policy")
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(2, "Check the HMAC."), [1.0, 0.0]),
+            (uptime, [0.5, 0.866]),  # similarity 0.5: well below the other PDF, but its own best
+        )
+
+        result = run_turn("verify?", _search_then_reply("Do it."), _deps(vector_store=store))
+
+        self.assertEqual(
+            {s["doc_title"]: s["pages"] for s in result.sources},
+            {"Webhooks guide": [2], "Uptime policy": [1]},
+        )
+
     def test_a_pdf_with_no_confident_page_is_not_a_source_even_beside_a_seed_doc(self):
         seed = Chunk(id="rotate", doc_id="rotate", doc_title="Rotating an API Key", text="R.")
         store = _store_with_pdf_chunks(
