@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { Source } from "@/lib/api";
+import { type Source, sourceLabel } from "@/lib/api";
 
 export type Message = {
   role: "user" | "assistant";
@@ -36,7 +36,7 @@ function SourceChips({ sources }: { sources: Source[] }) {
             onClick={() => setOpenId(source.doc_id === openId ? null : source.doc_id)}
             className="rounded-full border border-indigo-200 px-2.5 py-0.5 text-xs text-indigo-700 hover:bg-indigo-50 aria-expanded:bg-indigo-50 dark:border-indigo-900 dark:text-indigo-300 dark:hover:bg-indigo-950 dark:aria-expanded:bg-indigo-950"
           >
-            {source.doc_title}
+            {sourceLabel(source)}
           </button>
         ))}
       </div>
@@ -44,7 +44,7 @@ function SourceChips({ sources }: { sources: Source[] }) {
         <p
           // jsdom has no scrollIntoView, hence the optional call.
           ref={(el) => el?.scrollIntoView?.({ block: "nearest" })}
-          className="mt-2 border-l-2 border-indigo-300 pl-3 text-xs text-zinc-600 dark:border-indigo-800 dark:text-zinc-400">
+          className="mt-2 border-l-2 border-indigo-300 pl-3 text-xs whitespace-pre-line text-zinc-600 dark:border-indigo-800 dark:text-zinc-400">
           {open.text}
         </p>
       )}

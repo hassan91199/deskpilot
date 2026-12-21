@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { KnowledgeBase } from "@/components/KnowledgeBase";
 import { TracePanel } from "@/components/TracePanel";
 import {
   type AdminTicket,
@@ -12,14 +13,16 @@ import {
   getConversation,
   listAdminTickets,
   listConversations,
+  sourceLabel,
 } from "@/lib/api";
 
-type Tab = "conversations" | "trace" | "tickets";
+type Tab = "conversations" | "trace" | "tickets" | "knowledge";
 
 const TABS: [Tab, string][] = [
   ["conversations", "Conversations"],
   ["trace", "Answer trace"],
   ["tickets", "Tickets"],
+  ["knowledge", "Knowledge base"],
 ];
 
 function when(iso: string) {
@@ -101,7 +104,7 @@ function Turn({ turn }: { turn: StoredTurn }) {
               key={source.doc_id}
               className="rounded-full border border-indigo-200 px-2.5 py-0.5 text-xs text-indigo-700 dark:border-indigo-900 dark:text-indigo-300"
             >
-              {source.doc_title}
+              {sourceLabel(source)}
             </li>
           ))}
         </ul>
@@ -232,6 +235,7 @@ export function AdminConsole() {
       {tab === "conversations" && <Conversations rows={conversations} onOpen={openConversation} />}
       {tab === "trace" && <Trace conversation={open} />}
       {tab === "tickets" && <Tickets rows={tickets} onOpen={openConversation} />}
+      {tab === "knowledge" && <KnowledgeBase />}
     </div>
   );
 }

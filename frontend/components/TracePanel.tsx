@@ -40,13 +40,15 @@ function SearchDocsResult({ result }: { result: Record<string, unknown> }) {
   const chunks = (result.chunks as Array<Record<string, unknown>>) ?? [];
   return (
     <ul className="space-y-2">
-      {chunks.map((chunk) => (
+      {chunks.map((chunk, i) => (
+        // A PDF comes back as several chunks of the same doc, so the doc id alone repeats.
         <li
-          key={String(chunk.doc_id)}
+          key={`${String(chunk.doc_id)}-${String(chunk.page ?? "")}-${i}`}
           className="rounded border border-zinc-200 p-2 text-sm dark:border-zinc-800"
         >
           <p className="font-medium text-zinc-900 dark:text-zinc-100">
             {String(chunk.doc_title)}
+            {chunk.page != null && ` (p. ${String(chunk.page)})`}
           </p>
           <p className="mt-1 line-clamp-2 text-zinc-500">{String(chunk.text)}</p>
         </li>

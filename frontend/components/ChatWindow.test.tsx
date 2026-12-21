@@ -87,6 +87,31 @@ describe("ChatWindow", () => {
     expect(screen.getByText("Open Settings.")).toBeInTheDocument();
   });
 
+  it("shows the pages a PDF source was taken from", async () => {
+    const user = userEvent.setup();
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: "Compute an HMAC.",
+        sources: [
+          {
+            doc_id: "kb-1",
+            doc_title: "Webhooks guide",
+            text: "Check the HMAC.",
+            pages: [2, 3],
+          },
+          { doc_id: "rotate", doc_title: "Rotating an API Key", text: "Open Settings." },
+        ],
+      },
+    ];
+    render(<ChatWindow messages={messages} pending={false} onSend={() => {}} />);
+
+    expect(screen.getByRole("button", { name: "Rotating an API Key" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Webhooks guide (pp. 2, 3)" }));
+
+    expect(screen.getByText("Check the HMAC.")).toBeInTheDocument();
+  });
+
   it("scrolls an opened source into view", async () => {
     const user = userEvent.setup();
     const scrollIntoView = vi.fn();

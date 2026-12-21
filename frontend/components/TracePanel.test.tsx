@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ChatEvent } from "@/lib/api";
 
@@ -77,6 +77,31 @@ describe("TracePanel", () => {
 
     expect(screen.getByText("API Keys")).toBeInTheDocument();
     expect(screen.getByText("Rotate from Settings.")).toBeInTheDocument();
+  });
+
+  it("shows each chunk of a PDF with its page, without duplicate keys", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const events: ChatEvent[] = [
+      {
+        kind: "tool_result",
+        name: "search_docs",
+        result: {
+          confident: true,
+          chunks: [
+            { doc_id: "kb-1", doc_title: "Webhooks guide", text: "Page two text.", page: 2 },
+            { doc_id: "kb-1", doc_title: "Webhooks guide", text: "Page three text.", page: 3 },
+            { doc_id: "rotate", doc_title: "Rotating an API Key", text: "Open Settings." },
+          ],
+        },
+      },
+    ];
+    render(<TracePanel events={events} />);
+
+    expect(screen.getByText("Webhooks guide (p. 2)")).toBeInTheDocument();
+    expect(screen.getByText("Webhooks guide (p. 3)")).toBeInTheDocument();
+    expect(screen.getByText("Rotating an API Key")).toBeInTheDocument();
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it("shows no-match copy for an unconfident search_docs result", () => {
