@@ -1,0 +1,73 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [7 0 R 9 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 948 >>
+stream
+BT /F2 20 Tf 50 764 Td (Data regions FAQ) Tj ET
+BT /F2 13 Tf 50 734 Td (Which regions can I choose?) Tj ET
+BT /F1 11 Tf 50 713 Td (Acme Cloud runs in three regions: US-East in Virginia, EU-West in Ireland and AP-Southeast) Tj ET
+BT /F1 11 Tf 50 698 Td (in Singapore. You pick one when you create a workspace and it shows on the workspace's) Tj ET
+BT /F1 11 Tf 50 683 Td (General settings page. Enterprise workspaces can add a second region for a separate team.) Tj ET
+BT /F2 13 Tf 50 653 Td (What stays inside my region?) Tj ET
+BT /F1 11 Tf 50 632 Td (Your files, database records, search indexes and backups are stored only in the region you) Tj ET
+BT /F1 11 Tf 50 617 Td (chose. Requests from anywhere in the world reach the nearest edge location, which ends the) Tj ET
+BT /F1 11 Tf 50 602 Td (TLS connection and forwards the request to your region without storing it.) Tj ET
+BT /F1 9 Tf 50 30 Td (Acme Cloud Data regions FAQ - page 1 of 2) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 900 >>
+stream
+BT /F2 20 Tf 50 764 Td (More about regions) Tj ET
+BT /F2 13 Tf 50 734 Td (Can I move my workspace to another region?) Tj ET
+BT /F1 11 Tf 50 713 Td (Yes. Open a support ticket and name the region you want. A move takes about 5 business) Tj ET
+BT /F1 11 Tf 50 698 Td (days to schedule and the workspace is read-only for up to 2 hours while the data is) Tj ET
+BT /F1 11 Tf 50 683 Td (copied. The old copy is deleted 7 days after the move.) Tj ET
+BT /F2 13 Tf 50 653 Td (Where are billing records and logs kept?) Tj ET
+BT /F1 11 Tf 50 632 Td (Invoices and payment records are always processed in US-East, whatever region your) Tj ET
+BT /F1 11 Tf 50 617 Td (workspace is in. Operational logs, which hold request metadata but never file contents,) Tj ET
+BT /F1 11 Tf 50 602 Td (stay in your region and are deleted after 30 days.) Tj ET
+BT /F1 9 Tf 50 30 Td (Acme Cloud Data regions FAQ - page 2 of 2) Tj ET
+endstream
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000142 00000 n 
+0000000212 00000 n 
+0000000287 00000 n 
+0000000355 00000 n 
+0000000501 00000 n 
+0000001500 00000 n 
+0000001647 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+2599
+%%EOF

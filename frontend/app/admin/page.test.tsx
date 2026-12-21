@@ -9,6 +9,7 @@ import {
   getConversation,
   listAdminTickets,
   listConversations,
+  listDocs,
   logout,
 } from "@/lib/api";
 
@@ -22,6 +23,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   listConversations: vi.fn(),
   getConversation: vi.fn(),
   listAdminTickets: vi.fn(),
+  listDocs: vi.fn(),
   logout: vi.fn(),
 }));
 
@@ -135,6 +137,63 @@ describe("Admin panel", () => {
     expect(within(sources).getByText("Refund Policy")).toBeInTheDocument();
     expect(screen.getByText(/ticket filed:/i)).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Answer trace" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("shows the pages a PDF source was cited from in the trace", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const turn = CONVERSATION.turns[0];
+    vi.mocked(getConversation).mockResolvedValue({
+      ...CONVERSATION,
+      turns: [
+        {
+          ...turn,
+          events: [
+            {
+              kind: "final",
+              reply: "Check the HMAC.",
+              tool_calls: ["search_docs"],
+              cited_doc_ids: ["kb-1"],
+              ticket_id: null,
+              sources: [
+                { doc_id: "kb-1", doc_title: "Webhooks guide", text: "HMAC.", pages: [2] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    render(<Admin />);
+
+    await user.click(await screen.findByRole("button", { name: "I was charged twice, refund me." }));
+
+    const sources = (await screen.findByText("Sources cited")).nextElementSibling as HTMLElement;
+    expect(within(sources).getByText("Webhooks guide (p. 2)")).toBeInTheDocument();
+  });
+
+  it("has a Knowledge base tab with the uploaded PDFs", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    vi.mocked(listDocs).mockResolvedValue([
+      {
+        id: "d-1",
+        title: "Webhooks guide",
+        filename: "webhooks-guide.pdf",
+        status: "ready",
+        failure_reason: null,
+        page_count: 3,
+        chunk_count: 7,
+        size_bytes: 5775,
+        uploaded_at: "2026-12-22T10:00:00Z",
+      },
+    ]);
+    render(<Admin />);
+    await screen.findByText("I was charged twice, refund me.");
+
+    await user.click(screen.getByRole("tab", { name: "Knowledge base" }));
+
+    expect(await screen.findByRole("link", { name: "Webhooks guide" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Upload PDF")).toBeInTheDocument();
   });
 
   it("asks for a conversation to be picked when the trace tab is empty", async () => {

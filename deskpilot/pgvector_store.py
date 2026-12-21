@@ -42,28 +42,38 @@ class PgVectorStore:  # pragma: no cover
                 )
                 """
             )
+            # DP-18: chunks cut from a PDF know their page. The table predates this, so
+            # the column is added to an existing one rather than only in CREATE TABLE.
+            conn.execute("ALTER TABLE doc_chunks ADD COLUMN IF NOT EXISTS page INTEGER")
+            conn.execute("CREATE INDEX IF NOT EXISTS doc_chunks_doc_id_idx ON doc_chunks (doc_id)")
 
     def upsert(self, chunks: Sequence[Chunk], embeddings: Sequence[Sequence[float]]) -> None:
         with self._connect() as conn:
             for chunk, embedding in zip(chunks, embeddings):
                 conn.execute(
                     """
-                    INSERT INTO doc_chunks (id, doc_id, doc_title, text, embedding)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO doc_chunks (id, doc_id, doc_title, text, page, embedding)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (id) DO UPDATE SET
                         doc_id = EXCLUDED.doc_id,
                         doc_title = EXCLUDED.doc_title,
                         text = EXCLUDED.text,
+                        page = EXCLUDED.page,
                         embedding = EXCLUDED.embedding
                     """,
-                    (chunk.id, chunk.doc_id, chunk.doc_title, chunk.text, embedding),
+                    (chunk.id, chunk.doc_id, chunk.doc_title, chunk.text, chunk.page, embedding),
                 )
+
+    def delete_doc(self, doc_id: str) -> None:
+        with self._connect(register=False) as conn:
+            conn.execute("DELETE FROM doc_chunks WHERE doc_id = %s", (doc_id,))
 
     def search(self, query_embedding: Sequence[float], top_k: int = 4) -> list[ScoredChunk]:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, doc_id, doc_title, text, 1 - (embedding <=> %s::vector) AS similarity
+                SELECT id, doc_id, doc_title, text, page,
+                       1 - (embedding <=> %s::vector) AS similarity
                 FROM doc_chunks
                 ORDER BY embedding <=> %s::vector
                 LIMIT %s
@@ -71,6 +81,8 @@ class PgVectorStore:  # pragma: no cover
                 (query_embedding, query_embedding, top_k),
             ).fetchall()
         return [
-            ScoredChunk(Chunk(id=row[0], doc_id=row[1], doc_title=row[2], text=row[3]), row[4])
+            ScoredChunk(
+                Chunk(id=row[0], doc_id=row[1], doc_title=row[2], text=row[3], page=row[4]), row[5]
+            )
             for row in rows
         ]

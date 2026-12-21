@@ -42,6 +42,29 @@ The frontend is a small product around the agent, not just a chat box:
   checks the request origin and JSON content type.
 - The customer never sees "How it answered"; only the admin panel does.
 
+## Knowledge base: upload PDFs
+
+The admin panel has a **Knowledge base** tab. Upload a PDF and DeskPilot can
+answer from it, citing the pages: the reply's sources read "Webhooks guide
+(p. 2)" or "(pp. 2, 3)". Delete the PDF and the answers go with it.
+
+- `POST /admin/docs?filename=x.pdf` takes the raw PDF as the body
+  (`Content-Type: application/pdf`, no multipart; at most 10 MB, must start
+  with `%PDF-`, same origin check as the other admin writes) and answers at once
+  with the document "processing". A background task reads each page with
+  `pypdf`, cuts the text at sentence ends into chunks of about 900 characters,
+  embeds the title plus each chunk and adds them to the same pgvector store as
+  the seed docs, then marks the document ready, or failed with a plain reason
+  (damaged file, password protected, no text because it is a scan).
+- `GET /admin/docs`, `GET /admin/docs/{id}/file` (the original PDF) and
+  `DELETE /admin/docs/{id}` complete it; all four are admin-only. The originals
+  are kept in a `kb_documents` table.
+- Three made-up Acme Cloud PDFs to try it with are in `docs/sample-pdfs/`
+  (webhooks guide, uptime and service credit policy, data regions FAQ); they
+  are written by `python scripts/make_sample_pdfs.py`. Asking "How do I verify
+  a webhook signature?" gets a ticket offer before the webhooks guide is
+  uploaded and an answer citing page 2 after.
+
 ## Architecture
 
 ```mermaid
@@ -148,8 +171,9 @@ estimated here per the build brief's "don't estimate" rule).
 
 - Fictional company and mock backend — this shows the pattern, not a client
   integration.
-- The docs corpus is intentionally small (26 short docs, one chunk each);
-  no scale claims.
+- The built-in docs corpus is intentionally small (26 short docs, one chunk
+  each); no scale claims. Uploaded PDFs are read as text only: a scan is
+  refused (no OCR), and one PDF is capped at 10 MB.
 - No auth or multi-tenancy — out of scope for this project, see CloakMotion
   for those.
 - Wiring to a real helpdesk (Zendesk, Intercom, HubSpot) is a config and

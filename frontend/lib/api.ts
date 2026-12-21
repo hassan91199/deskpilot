@@ -33,7 +33,17 @@ export type Source = {
   doc_id: string;
   doc_title: string;
   text: string;
+  // Only for a PDF from the knowledge base: the pages the answer drew on, in order.
+  pages?: number[];
 };
+
+// "Title", or for a PDF "Title (p. 2)" / "Title (pp. 2, 3)": the same wording the
+// backend puts in a reply's Sources line.
+export function sourceLabel(source: Source): string {
+  const pages = source.pages ?? [];
+  if (pages.length === 0) return source.doc_title;
+  return `${source.doc_title} (${pages.length === 1 ? "p." : "pp."} ${pages.join(", ")})`;
+}
 
 export type HistoryMessage = {
   role: "user" | "assistant";
@@ -200,4 +210,44 @@ export async function getConversation(id: string): Promise<StoredConversation> {
 
 export async function listAdminTickets(): Promise<AdminTicket[]> {
   return (await request("/admin/tickets")).json();
+}
+
+// ---------- knowledge base (admin): PDFs the agent can answer from ----------
+
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+export type KbDocument = {
+  id: string;
+  title: string;
+  filename: string;
+  status: "processing" | "ready" | "failed";
+  failure_reason: string | null;
+  page_count: number | null;
+  chunk_count: number | null;
+  size_bytes: number;
+  uploaded_at: string;
+};
+
+export async function listDocs(): Promise<KbDocument[]> {
+  return (await request("/admin/docs")).json();
+}
+
+// The PDF itself is the request body (no multipart), named in the query string. The
+// server answers at once with the document "processing" and finishes in the background.
+export async function uploadDoc(file: File): Promise<KbDocument> {
+  const response = await request(`/admin/docs?filename=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/pdf" },
+    body: file,
+  });
+  return response.json();
+}
+
+export async function deleteDoc(id: string): Promise<void> {
+  await request(`/admin/docs/${id}`, { method: "DELETE" });
+}
+
+// A plain link: the browser sends the admin cookie when it opens it.
+export function docFileUrl(id: string): string {
+  return `${API_BASE_URL}/admin/docs/${id}/file`;
 }
