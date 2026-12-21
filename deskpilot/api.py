@@ -1,5 +1,6 @@
 """FastAPI app: `POST /chat` (SSE trace + final reply), `/auth/*` (login, logout, me),
-`POST /tickets`, `GET /tickets` (admin).
+`POST /tickets`, `GET /tickets` (admin), and the admin-only PDF knowledge base under
+`/admin/docs` (DP-18).
 
 Real Postgres/OpenAI wiring lives in `lifespan`, set on `app.state`. Route
 handlers never touch `app.state` directly — they go through `Depends(get_stores)`
@@ -23,8 +24,10 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -43,9 +46,17 @@ from deskpilot.auth_store import User
 from deskpilot.config import database_url
 from deskpilot.conversations_store import ConversationStore
 from deskpilot.embeddings import embed_texts
+from deskpilot.knowledge_base import (
+    KbDocument,
+    KbStore,
+    clean_filename,
+    process_document,
+    title_from_filename,
+)
 from deskpilot.llm import chat_completion
 from deskpilot.pg_auth_store import PgAuthStore
 from deskpilot.pg_conversation_store import PgConversationStore
+from deskpilot.pg_kb_store import PgKbStore
 from deskpilot.pg_ticket_store import PgTicketStore
 from deskpilot.pgvector_store import PgVectorStore
 from deskpilot.retrieval import EmbedFn, VectorStore
@@ -55,7 +66,14 @@ from deskpilot.tickets_store import Ticket, TicketStore
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):  # pragma: no cover - real DB, exercised by running the app
-    app.state.vector_store = PgVectorStore(database_url())
+    vector_store = PgVectorStore(database_url())
+    vector_store.ensure_schema()  # adds doc_chunks.page to a table made before DP-18
+    app.state.vector_store = vector_store
+    kb_store = PgKbStore(database_url())
+    kb_store.ensure_schema()
+    # An upload that was still being read when the server stopped will never finish.
+    kb_store.fail_unfinished("The server restarted before this file was added. Upload it again.")
+    app.state.kb_store = kb_store
     app.state.account_store = InMemoryAccountStore(ACCOUNTS, SUBSCRIPTIONS)
     ticket_store = PgTicketStore(database_url())
     ticket_store.ensure_schema()
@@ -107,6 +125,7 @@ class Stores:
     account_store: AccountStore
     ticket_store: TicketStore
     conversation_store: ConversationStore
+    kb_store: KbStore
 
 
 def get_stores(request: Request) -> Stores:  # pragma: no cover - always overridden in tests
@@ -115,6 +134,7 @@ def get_stores(request: Request) -> Stores:  # pragma: no cover - always overrid
         account_store=request.app.state.account_store,
         ticket_store=request.app.state.ticket_store,
         conversation_store=request.app.state.conversation_store,
+        kb_store=request.app.state.kb_store,
     )
 
 
@@ -164,6 +184,11 @@ def _check_origin(request: Request) -> None:
     origin = request.headers.get("origin")
     if origin is not None and origin not in cors_allow_origins():
         raise HTTPException(status_code=403, detail="origin not allowed")
+
+
+def require_our_frontend_origin(request: Request) -> None:
+    """For routes that change something but take no JSON (a PDF upload, a delete)."""
+    _check_origin(request)
 
 
 def require_json_from_our_frontend(request: Request) -> None:
@@ -441,3 +466,103 @@ def admin_tickets(
             }
         )
     return rows
+
+
+# ---------- knowledge base (DP-18): PDFs the admin uploads for the agent to search ----------
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+def _doc_dict(doc: KbDocument) -> dict:
+    return {
+        "id": doc.id,
+        "title": doc.title,
+        "filename": doc.filename,
+        "status": doc.status,
+        "failure_reason": doc.failure_reason,
+        "page_count": doc.page_count,
+        "chunk_count": doc.chunk_count,
+        "size_bytes": doc.size_bytes,
+        "uploaded_at": doc.uploaded_at.isoformat(),
+    }
+
+
+@app.get("/admin/docs")
+def admin_docs(
+    _: User = Depends(current_admin), stores: Stores = Depends(get_stores)
+) -> list[dict]:
+    return [_doc_dict(doc) for doc in stores.kb_store.list_documents()]
+
+
+async def _read_pdf_body(request: Request) -> bytes:
+    """The raw request body, refused as soon as it is known to be over the limit rather than
+    after it has all been read into memory."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="that file is over 10 MB")
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="that file is over 10 MB")
+    return bytes(body)
+
+
+@app.post("/admin/docs", status_code=202)
+async def admin_upload_doc(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    filename: str = Query(max_length=1000),
+    _: User = Depends(current_admin),
+    __: None = Depends(require_our_frontend_origin),
+    stores: Stores = Depends(get_stores),
+    embed_fn: EmbedFn = Depends(get_embed_fn),
+) -> dict:
+    """The body is the PDF itself (no multipart): `Content-Type: application/pdf`, the
+    name in `?filename=`. The reply comes back at once with the document "processing"; a
+    background task reads, chunks and embeds it, and the list shows it as ready or failed."""
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type != "application/pdf":
+        raise HTTPException(status_code=415, detail="send the PDF as application/pdf")
+    data = await _read_pdf_body(request)
+    if not data.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="that file is not a PDF")
+    name = clean_filename(filename)
+    doc = await run_in_threadpool(stores.kb_store.create, title_from_filename(name), name, data)
+    background_tasks.add_task(
+        process_document, doc.id, stores.kb_store, stores.vector_store, embed_fn
+    )
+    return _doc_dict(doc)
+
+
+@app.get("/admin/docs/{doc_id}/file")
+def admin_doc_file(
+    doc_id: uuid.UUID, _: User = Depends(current_admin), stores: Stores = Depends(get_stores)
+) -> Response:
+    doc = stores.kb_store.get(str(doc_id))
+    content = stores.kb_store.get_file(str(doc_id))
+    if doc is None or content is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(doc.filename)}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.delete("/admin/docs/{doc_id}")
+def admin_delete_doc(
+    doc_id: uuid.UUID,
+    _: User = Depends(current_admin),
+    __: None = Depends(require_our_frontend_origin),
+    stores: Stores = Depends(get_stores),
+) -> dict:
+    # The document row goes first: a file still being processed checks for its row when it
+    # finishes, and removes its own chunks if the row is gone (`process_document`).
+    if not stores.kb_store.delete(str(doc_id)):
+        raise HTTPException(status_code=404, detail="document not found")
+    stores.vector_store.delete_doc(str(doc_id))
+    return {"ok": True}

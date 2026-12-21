@@ -343,6 +343,160 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result.cited_doc_ids, ["rotate", "limits"])
 
 
+def _pdf_chunk(page, text, doc_id="kb-1", title="Webhooks guide", chunk_id=None):
+    return Chunk(
+        id=chunk_id or f"{doc_id}-p{page}",
+        doc_id=doc_id,
+        doc_title=title,
+        text=text,
+        page=page,
+    )
+
+
+def _store_with_pdf_chunks(*chunks_and_vectors):
+    store = InMemoryVectorStore()
+    store.upsert([c for c, _ in chunks_and_vectors], [v for _, v in chunks_and_vectors])
+    return store
+
+
+class PdfSourceTests(unittest.TestCase):
+    def test_a_pdf_is_one_source_listing_every_page_that_was_retrieved(self):
+        # Page 3 ranks above page 2, but the pages are listed in order.
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(2, "Check the HMAC."), [0.9, 0.1]),
+            (_pdf_chunk(3, "Retries."), [1.0, 0.0]),
+        )
+        chat_fn = _search_then_reply("Compute an HMAC.\nUsed: Webhooks guide")
+
+        result = run_turn("verify?", chat_fn, _deps(vector_store=store))
+
+        self.assertEqual(len(result.sources), 1)
+        source = result.sources[0]
+        self.assertEqual((source["doc_id"], source["doc_title"]), ("kb-1", "Webhooks guide"))
+        self.assertEqual(source["pages"], [2, 3])
+        self.assertIn("Check the HMAC.", source["text"])
+        self.assertIn("Retries.", source["text"])
+        self.assertEqual(result.cited_doc_ids, ["kb-1"])
+        self.assertEqual(result.reply, "Compute an HMAC.\n\nSources: Webhooks guide (pp. 2, 3)")
+
+    def test_one_page_reads_p_and_many_pages_read_pp(self):
+        store = _store_with_pdf_chunks((_pdf_chunk(2, "Check the HMAC."), [1.0, 0.0]))
+
+        result = run_turn("verify?", _search_then_reply("Do it."), _deps(vector_store=store))
+
+        self.assertTrue(result.reply.endswith("Sources: Webhooks guide (p. 2)"))
+
+    def test_two_chunks_on_the_same_page_list_that_page_once(self):
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(2, "First half.", chunk_id="a"), [1.0, 0.0]),
+            (_pdf_chunk(2, "Second half.", chunk_id="b"), [0.9, 0.1]),
+        )
+
+        result = run_turn("verify?", _search_then_reply("Do it."), _deps(vector_store=store))
+
+        self.assertEqual(result.sources[0]["pages"], [2])
+        self.assertEqual(result.sources[0]["text"], "First half.\n\nSecond half.")
+
+    def test_pdf_and_seed_sources_sit_side_by_side_and_the_seed_source_is_unchanged(self):
+        seed = Chunk(id="rotate", doc_id="rotate", doc_title="Rotating an API Key", text="R.")
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(2, "Check the HMAC."), [1.0, 0.0]),
+            (seed, [0.9, 0.1]),
+        )
+
+        result = run_turn("verify?", _search_then_reply("Do it."), _deps(vector_store=store))
+
+        self.assertEqual(
+            result.sources[1],
+            {"doc_id": "rotate", "doc_title": "Rotating an API Key", "text": "R."},
+        )
+        self.assertTrue(
+            result.reply.endswith("Sources: Webhooks guide (p. 2), Rotating an API Key")
+        )
+
+    def test_pages_found_by_two_searches_in_one_turn_are_combined(self):
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(1, "Intro."), [1.0, 0.0]),
+            (_pdf_chunk(2, "Check the HMAC."), [0.0, 1.0]),
+        )
+        embeddings = iter([[[1.0, 0.0]], [[0.0, 1.0]]])
+        chat_fn = ScriptedChatFn(
+            [
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[ToolCall(id="c1", name="search_docs", arguments={"query": "a"})],
+                ),
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[ToolCall(id="c2", name="search_docs", arguments={"query": "b"})],
+                ),
+                AssistantMessage(content="Done.", tool_calls=[]),
+            ]
+        )
+        deps = _deps(vector_store=store, embed_fn=lambda texts: next(embeddings))
+
+        result = run_turn("verify?", chat_fn, deps)
+
+        self.assertEqual(result.sources[0]["pages"], [1, 2])
+        self.assertEqual(result.sources[0]["text"].count("Intro."), 1)
+
+    def test_the_same_doc_found_twice_keeps_one_copy_of_its_text(self):
+        store = _store_with_pdf_chunks((_pdf_chunk(2, "Check the HMAC."), [1.0, 0.0]))
+        chat_fn = ScriptedChatFn(
+            [
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(id="c1", name="search_docs", arguments={"query": "a"}),
+                        ToolCall(id="c2", name="search_docs", arguments={"query": "b"}),
+                    ],
+                ),
+                AssistantMessage(content="Done.", tool_calls=[]),
+            ]
+        )
+
+        result = run_turn("verify?", chat_fn, _deps(vector_store=store))
+
+        self.assertEqual(result.sources[0]["text"], "Check the HMAC.")
+        self.assertEqual(result.sources[0]["pages"], [2])
+
+    def test_a_pdf_page_that_is_not_a_confident_match_is_not_cited(self):
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(2, "Check the HMAC."), [1.0, 0.0]),
+            (_pdf_chunk(3, "Retries."), [0.2, 1.0]),  # similarity about 0.2, under the threshold
+        )
+
+        result = run_turn("verify?", _search_then_reply("Do it."), _deps(vector_store=store))
+
+        self.assertEqual(result.sources[0]["pages"], [2])
+        self.assertNotIn("Retries.", result.sources[0]["text"])
+
+    def test_a_pdf_with_no_confident_page_is_not_a_source_even_beside_a_seed_doc(self):
+        seed = Chunk(id="rotate", doc_id="rotate", doc_title="Rotating an API Key", text="R.")
+        store = _store_with_pdf_chunks(
+            (seed, [1.0, 0.0]),
+            (_pdf_chunk(3, "Retries."), [0.2, 1.0]),
+        )
+
+        result = run_turn("rotate?", _search_then_reply("Do it."), _deps(vector_store=store))
+
+        self.assertEqual(result.cited_doc_ids, ["rotate"])
+
+    def test_the_tool_result_gives_the_model_each_chunks_page_but_only_for_pdfs(self):
+        seed = Chunk(id="rotate", doc_id="rotate", doc_title="Rotating", text="R.")
+        store = _store_with_pdf_chunks(
+            (_pdf_chunk(2, "Check the HMAC."), [1.0, 0.0]),
+            (seed, [0.9, 0.1]),
+        )
+        chat_fn = _search_then_reply("Do it.")
+
+        events = list(run_turn_events("verify?", chat_fn, _deps(vector_store=store)))
+
+        chunks = events[1].data["result"]["chunks"]
+        self.assertEqual(chunks[0]["page"], 2)
+        self.assertNotIn("page", chunks[1])
+
+
 class RunTurnEventsTests(unittest.TestCase):
     def test_yields_tool_call_then_tool_result_then_final(self):
         chat_fn = ScriptedChatFn(

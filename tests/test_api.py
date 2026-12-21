@@ -9,6 +9,7 @@ from deskpilot.api import Stores, app, get_auth_service, get_chat_fn, get_embed_
 from deskpilot.auth import ADMIN, CUSTOMER, AuthService, hash_password
 from deskpilot.auth_store import InMemoryAuthStore
 from deskpilot.conversations_store import InMemoryConversationStore
+from deskpilot.knowledge_base import InMemoryKbStore
 from deskpilot.retrieval import Chunk, InMemoryVectorStore
 from deskpilot.tickets_store import InMemoryTicketStore
 
@@ -59,6 +60,7 @@ class ApiTestCase(unittest.TestCase):
         self.account_store = InMemoryAccountStore(ACCOUNTS, SUBSCRIPTIONS)
         self.ticket_store = InMemoryTicketStore()
         self.conversation_store = InMemoryConversationStore()
+        self.kb_store = InMemoryKbStore()
         self.auth_store = InMemoryAuthStore()
         self.auth_store.create_user("ops@aeon.example", PASSWORD_HASH, CUSTOMER, "acct-1")
         self.auth_store.create_user("billing@blue.example", PASSWORD_HASH, CUSTOMER, "acct-2")
@@ -71,6 +73,7 @@ class ApiTestCase(unittest.TestCase):
             account_store=self.account_store,
             ticket_store=self.ticket_store,
             conversation_store=self.conversation_store,
+            kb_store=self.kb_store,
         )
         app.dependency_overrides[get_embed_fn] = lambda: lambda texts: [[1.0, 0.0] for _ in texts]
         self.client = TestClient(app)
@@ -305,6 +308,7 @@ class ConversationCaptureTests(ApiTestCase):
             account_store=self.account_store,
             ticket_store=self.ticket_store,
             conversation_store=BrokenStore(),
+            kb_store=self.kb_store,
         )
         self._use_chat_fn([self._answer("Still answered.")])
 

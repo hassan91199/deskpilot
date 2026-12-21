@@ -20,7 +20,13 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
 from deskpilot.accounts_store import AccountStore
-from deskpilot.retrieval import EmbedFn, VectorStore, search_docs
+from deskpilot.retrieval import (
+    DEFAULT_SIMILARITY_THRESHOLD,
+    Chunk,
+    EmbedFn,
+    VectorStore,
+    search_docs,
+)
 from deskpilot.tickets_store import TicketStore
 
 # Cap at 4 tool rounds per turn (AGENTS.md / build brief).
@@ -152,7 +158,8 @@ class AgentResult:
     tool_calls: list[str]
     cited_doc_ids: list[str]
     ticket_id: str | None
-    sources: list[dict]  # {doc_id, doc_title, text} for the docs the reply used
+    # {doc_id, doc_title, text} for each doc the reply used, plus `pages` (sorted) for a PDF
+    sources: list[dict]
     answer: str  # `reply` without the trailing "Sources:" line
 
 
@@ -162,6 +169,38 @@ class TraceEvent:
     data: dict | AgentResult
 
 
+def _chunk_source(chunk: Chunk) -> dict:
+    source = {"doc_id": chunk.doc_id, "doc_title": chunk.doc_title, "text": chunk.text}
+    if chunk.page is not None:
+        source["pages"] = [chunk.page]
+    return source
+
+
+def _merge_source(retrieved: dict[str, dict], source: dict) -> None:
+    """Adds `source` to `retrieved`, keyed by doc. A PDF comes back as several chunks
+    (and maybe from several searches in one turn) but is still one source: its texts are
+    joined and its pages listed once each, in order."""
+    current = retrieved.get(source["doc_id"])
+    if current is None:
+        retrieved[source["doc_id"]] = source
+        return
+    merged = dict(current)
+    if source["text"] not in current["text"]:
+        merged["text"] = f"{current['text']}\n\n{source['text']}"
+    if "pages" in source:
+        merged["pages"] = sorted({*current.get("pages", []), *source["pages"]})
+    retrieved[source["doc_id"]] = merged
+
+
+def _source_label(source: dict) -> str:
+    """The title, and for a PDF its pages: "Title (p. 2)" or "Title (pp. 2, 3)"."""
+    pages = source.get("pages")
+    if not pages:
+        return source["doc_title"]
+    marker = "p." if len(pages) == 1 else "pp."
+    return f"{source['doc_title']} ({marker} {', '.join(str(page) for page in pages)})"
+
+
 def _dispatch(name: str, arguments: dict, deps: AgentDeps) -> tuple[dict, str | None, dict]:
     """Runs one tool call. Returns (result to send back to the model, a ticket
     id if one was just created, {doc_id: source} for any docs retrieved)."""
@@ -169,16 +208,22 @@ def _dispatch(name: str, arguments: dict, deps: AgentDeps) -> tuple[dict, str | 
         result = search_docs(arguments.get("query", ""), deps.vector_store, deps.embed_fn)
         if not result.confident:
             return {"confident": False, "message": "No confident match found."}, None, {}
-        retrieved = {
-            sc.chunk.doc_id: {
+        retrieved: dict[str, dict] = {}
+        for sc in result.chunks:
+            # Retrieval returns the top few chunks even when only the first is a real
+            # match. A PDF's other chunks would otherwise add pages that merely ranked
+            # near the top, so a PDF page is only cited if it is a confident match itself.
+            if sc.chunk.page is not None and sc.similarity < DEFAULT_SIMILARITY_THRESHOLD:
+                continue
+            _merge_source(retrieved, _chunk_source(sc.chunk))
+        chunks = [
+            {
                 "doc_id": sc.chunk.doc_id,
                 "doc_title": sc.chunk.doc_title,
                 "text": sc.chunk.text,
+                # Only PDFs have pages; a seed doc's chunk looks exactly as it always did.
+                **({"page": sc.chunk.page} if sc.chunk.page is not None else {}),
             }
-            for sc in result.chunks
-        }
-        chunks = [
-            {"doc_id": sc.chunk.doc_id, "doc_title": sc.chunk.doc_title, "text": sc.chunk.text}
             for sc in result.chunks
         ]
         return {"confident": True, "chunks": chunks}, None, retrieved
@@ -242,7 +287,7 @@ def _final(
     sources = _used_sources(answer if used is None else used, list(retrieved.values()))
     reply = answer
     if sources:
-        reply = f"{answer}\n\nSources: {', '.join(s['doc_title'] for s in sources)}"
+        reply = f"{answer}\n\nSources: {', '.join(_source_label(s) for s in sources)}"
     cited_doc_ids = [s["doc_id"] for s in sources]
     return TraceEvent(
         "final", AgentResult(reply, tool_calls, cited_doc_ids, ticket_id, sources, answer)
@@ -292,7 +337,8 @@ def run_turn_events(
             result, new_ticket_id, new_retrieved = _dispatch(tc.name, tc.arguments, deps)
             if new_ticket_id:
                 ticket_id = new_ticket_id
-            retrieved.update(new_retrieved)
+            for source in new_retrieved.values():
+                _merge_source(retrieved, source)
             yield TraceEvent("tool_result", {"name": tc.name, "result": result})
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
 

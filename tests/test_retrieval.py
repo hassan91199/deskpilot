@@ -26,6 +26,12 @@ class ChunkDocsTests(unittest.TestCase):
         )
 
 
+class ChunkPageTests(unittest.TestCase):
+    def test_a_chunk_has_no_page_unless_it_comes_from_a_pdf(self):
+        self.assertIsNone(Chunk(id="a", doc_id="a", doc_title="A", text="t").page)
+        self.assertEqual(Chunk(id="a", doc_id="a", doc_title="A", text="t", page=3).page, 3)
+
+
 class CosineSimilarityTests(unittest.TestCase):
     def test_zero_vector_is_zero_similarity_not_division_by_zero(self):
         self.assertEqual(_cosine_similarity([0.0, 0.0], [1.0, 0.0]), 0.0)
@@ -49,6 +55,44 @@ class InMemoryVectorStoreTests(unittest.TestCase):
         results = store.search([1.0, 0.0], top_k=1)
 
         self.assertEqual(len(results), 1)
+
+
+class InMemoryVectorStoreUpdateTests(unittest.TestCase):
+    def _chunk(self, chunk_id, doc_id):
+        return Chunk(id=chunk_id, doc_id=doc_id, doc_title=doc_id, text=chunk_id)
+
+    def test_upsert_adds_to_what_is_already_stored(self):
+        store = InMemoryVectorStore()
+        store.upsert([self._chunk("a", "doc-a")], [[1.0, 0.0]])
+        store.upsert([self._chunk("b", "doc-b")], [[0.0, 1.0]])
+
+        results = store.search([1.0, 1.0], top_k=5)
+
+        self.assertEqual(sorted(r.chunk.id for r in results), ["a", "b"])
+
+    def test_upsert_replaces_a_chunk_with_the_same_id(self):
+        store = InMemoryVectorStore()
+        store.upsert([self._chunk("a", "doc-a")], [[1.0, 0.0]])
+        store.upsert([self._chunk("a", "doc-a")], [[0.0, 1.0]])
+
+        (result,) = store.search([0.0, 1.0], top_k=5)
+
+        self.assertAlmostEqual(result.similarity, 1.0)
+
+    def test_delete_doc_removes_every_chunk_of_that_doc_and_only_that_doc(self):
+        store = InMemoryVectorStore()
+        store.upsert(
+            [self._chunk("a1", "doc-a"), self._chunk("a2", "doc-a"), self._chunk("b1", "doc-b")],
+            [[1.0, 0.0], [0.9, 0.1], [0.0, 1.0]],
+        )
+
+        store.delete_doc("doc-a")
+
+        self.assertEqual([r.chunk.id for r in store.search([1.0, 0.0], top_k=5)], ["b1"])
+
+    def test_deleting_a_doc_that_is_not_there_does_nothing(self):
+        store = InMemoryVectorStore()
+        store.delete_doc("nope")
 
 
 class SearchDocsTests(unittest.TestCase):

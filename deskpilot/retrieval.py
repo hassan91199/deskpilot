@@ -25,6 +25,8 @@ class Chunk:
     doc_id: str
     doc_title: str
     text: str
+    # Which PDF page the text came from; None for the seed docs, which have no pages.
+    page: int | None = None
 
 
 @dataclass(frozen=True)
@@ -60,21 +62,28 @@ class VectorStore(Protocol):
 
     def search(self, query_embedding: Sequence[float], top_k: int) -> list[ScoredChunk]: ...
 
+    def delete_doc(self, doc_id: str) -> None: ...
+
 
 class InMemoryVectorStore:
     """Cosine-similarity search over Python lists. Unit-test double for
     `PgVectorStore` — no network, no process outside this one."""
 
     def __init__(self) -> None:
-        self._rows: list[tuple[Chunk, Sequence[float]]] = []
+        self._rows: dict[str, tuple[Chunk, Sequence[float]]] = {}
 
     def upsert(self, chunks: Sequence[Chunk], embeddings: Sequence[Sequence[float]]) -> None:
-        self._rows = list(zip(chunks, embeddings))
+        # Adds to what is stored and replaces a chunk with the same id, like the SQL upsert.
+        for chunk, embedding in zip(chunks, embeddings):
+            self._rows[chunk.id] = (chunk, embedding)
+
+    def delete_doc(self, doc_id: str) -> None:
+        self._rows = {k: row for k, row in self._rows.items() if row[0].doc_id != doc_id}
 
     def search(self, query_embedding: Sequence[float], top_k: int = 4) -> list[ScoredChunk]:
         scored = [
             ScoredChunk(chunk, _cosine_similarity(query_embedding, embedding))
-            for chunk, embedding in self._rows
+            for chunk, embedding in self._rows.values()
         ]
         scored.sort(key=lambda sc: sc.similarity, reverse=True)
         return scored[:top_k]
